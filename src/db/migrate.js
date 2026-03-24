@@ -1,0 +1,140 @@
+import { createLogger } from "../utils/logger.js";
+
+const logger = createLogger("Migrate");
+
+const CREATE_DRIVE_MEDIA_ASSETS = `
+  CREATE TABLE IF NOT EXISTS drive_media_assets (
+    id              INT AUTO_INCREMENT PRIMARY KEY,
+    folder_name     VARCHAR(512)   NOT NULL,
+    folder_id       VARCHAR(512)   NOT NULL,
+    pet_id          VARCHAR(255)   NULL,
+    file_id         VARCHAR(512)   NOT NULL,
+    file_name       VARCHAR(512)   NOT NULL,
+    media_type      VARCHAR(32)    NOT NULL,
+    mime_type       VARCHAR(255)   NULL,
+    drive_path      TEXT           NULL,
+    file_size       BIGINT         NULL,
+    gemini_response JSON           NULL,
+    ranking         DECIMAL(5,2)   NULL,
+    status          VARCHAR(64)    NOT NULL DEFAULT 'pending',
+    created_at      TIMESTAMP      NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at      TIMESTAMP      NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    UNIQUE KEY uk_drive_media_assets_file_id (file_id)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+`;
+
+export async function runMigrations(pool) {
+  logger.info("Running database migrations (MySQL)…");
+
+  await pool.query(CREATE_DRIVE_MEDIA_ASSETS);
+  logger.info("Table drive_media_assets: OK");
+
+  const [cols] = await pool.query(
+    `SELECT COUNT(*) AS c FROM INFORMATION_SCHEMA.COLUMNS
+     WHERE TABLE_SCHEMA = DATABASE()
+       AND TABLE_NAME = 'drive_media_assets'
+       AND COLUMN_NAME = 'status'`
+  );
+  if (Number(cols[0]?.c) === 0) {
+    await pool.query(
+      `ALTER TABLE drive_media_assets
+       ADD COLUMN status VARCHAR(64) NOT NULL DEFAULT 'pending'`
+    );
+    logger.info("Column drive_media_assets.status added (legacy table): OK");
+  } else {
+    logger.info("Column drive_media_assets.status: OK");
+  }
+
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS image_process_queue (
+      id                   INT AUTO_INCREMENT PRIMARY KEY,
+      drive_media_asset_id INT          NOT NULL,
+      file_id              VARCHAR(512) NOT NULL,
+      file_name            VARCHAR(512) NOT NULL,
+      pet_id               VARCHAR(255) NULL,
+      folder_id            VARCHAR(512) NOT NULL,
+      folder_name          VARCHAR(512) NOT NULL,
+      mime_type            VARCHAR(255) NULL,
+      drive_path           TEXT         NULL,
+      file_size            BIGINT       NULL,
+      row_status           VARCHAR(32)  NOT NULL DEFAULT 'pending',
+      created_at           TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      UNIQUE KEY uk_image_queue_dma (drive_media_asset_id),
+      KEY idx_image_queue_size (file_size),
+      KEY idx_image_queue_created (created_at),
+      CONSTRAINT fk_image_queue_dma
+        FOREIGN KEY (drive_media_asset_id) REFERENCES drive_media_assets (id)
+        ON DELETE CASCADE
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+  `);
+  logger.info("Table image_process_queue: OK");
+
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS video_process_queue (
+      id                   INT AUTO_INCREMENT PRIMARY KEY,
+      drive_media_asset_id INT          NOT NULL,
+      file_id              VARCHAR(512) NOT NULL,
+      file_name            VARCHAR(512) NOT NULL,
+      pet_id               VARCHAR(255) NULL,
+      folder_id            VARCHAR(512) NOT NULL,
+      folder_name          VARCHAR(512) NOT NULL,
+      mime_type            VARCHAR(255) NULL,
+      drive_path           TEXT         NULL,
+      file_size            BIGINT       NULL,
+      row_status           VARCHAR(32)  NOT NULL DEFAULT 'pending',
+      created_at           TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      UNIQUE KEY uk_video_queue_dma (drive_media_asset_id),
+      KEY idx_video_queue_size (file_size),
+      KEY idx_video_queue_created (created_at),
+      CONSTRAINT fk_video_queue_dma
+        FOREIGN KEY (drive_media_asset_id) REFERENCES drive_media_assets (id)
+        ON DELETE CASCADE
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+  `);
+  logger.info("Table video_process_queue: OK");
+
+  await pool.query(
+    `UPDATE image_process_queue SET row_status = 'pending' WHERE row_status = 'waiting'`
+  );
+  await pool.query(
+    `UPDATE video_process_queue SET row_status = 'pending' WHERE row_status = 'waiting'`
+  );
+  await pool.query(
+    `ALTER TABLE image_process_queue MODIFY row_status VARCHAR(32) NOT NULL DEFAULT 'pending'`
+  );
+  await pool.query(
+    `ALTER TABLE video_process_queue MODIFY row_status VARCHAR(32) NOT NULL DEFAULT 'pending'`
+  );
+
+  const [idxRows] = await pool.query(
+    `SELECT COUNT(*) AS c FROM INFORMATION_SCHEMA.STATISTICS
+     WHERE TABLE_SCHEMA = DATABASE()
+       AND TABLE_NAME = 'image_process_queue'
+       AND INDEX_NAME = 'idx_image_queue_status_id'`
+  );
+  if (Number(idxRows[0]?.c) === 0) {
+    await pool.query(
+      `CREATE INDEX idx_image_queue_status_id ON image_process_queue (row_status, id)`
+    );
+    logger.info("Index idx_image_queue_status_id: OK");
+  } else {
+    logger.info("Index idx_image_queue_status_id: already exists");
+  }
+
+  const [vidxRows] = await pool.query(
+    `SELECT COUNT(*) AS c FROM INFORMATION_SCHEMA.STATISTICS
+     WHERE TABLE_SCHEMA = DATABASE()
+       AND TABLE_NAME = 'video_process_queue'
+       AND INDEX_NAME = 'idx_video_queue_status_id'`
+  );
+  if (Number(vidxRows[0]?.c) === 0) {
+    await pool.query(
+      `CREATE INDEX idx_video_queue_status_id ON video_process_queue (row_status, created_at, id)`
+    );
+    logger.info("Index idx_video_queue_status_id: OK");
+  } else {
+    logger.info("Index idx_video_queue_status_id: already exists");
+  }
+
+  logger.info("Migrations complete.");
+}

@@ -1,0 +1,5 @@
+Role: Senior Software Engineer
+
+Context: i need to develop nodejs application. as a first phase i need to access google drive folder and get files from  that, i already created folder and added data. also created gcp account access json file.from the access key need to access folder and future need access gemini flash 2.5 model. for check images quality in particular folder.
+
+Goal: follow the SOLID principles, need to follow the maintainability     

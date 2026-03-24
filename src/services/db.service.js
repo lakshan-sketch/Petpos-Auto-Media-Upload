@@ -1,0 +1,478 @@
+import { createLogger } from "../utils/logger.js";
+import { ALL_STATUSES } from "../queues/media-status.constants.js";
+import {
+  IMAGE_PROCESS_QUEUE_TABLE,
+  VIDEO_PROCESS_QUEUE_TABLE,
+} from "../queues/index.js";
+
+const DEFAULT_STATUS = "pending";
+
+export class DbService {
+  #pool;
+  #logger;
+
+  constructor(pool) {
+    this.#pool = pool;
+    this.#logger = createLogger("DbService");
+  }
+
+  /**
+   * Insert a new media asset record or update the existing one (matched by file_id).
+   * On duplicate, `status` is not updated (workflow preserved).
+   */
+  async upsertMediaAsset(data) {
+    const {
+      folder_name,
+      folder_id,
+      pet_id,
+      file_id,
+      file_name,
+      media_type,
+      mime_type,
+      drive_path,
+      file_size,
+      gemini_response = null,
+      ranking = null,
+      status = DEFAULT_STATUS,
+    } = data;
+
+    const geminiJson =
+      gemini_response != null
+        ? typeof gemini_response === "string"
+          ? gemini_response
+          : JSON.stringify(gemini_response)
+        : null;
+
+    const sql = `
+      INSERT INTO drive_media_assets
+        (folder_name, folder_id, pet_id, file_id, file_name,
+         media_type, mime_type, drive_path, file_size, gemini_response, ranking, status)
+      VALUES
+        (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON DUPLICATE KEY UPDATE
+        folder_name     = VALUES(folder_name),
+        folder_id       = VALUES(folder_id),
+        pet_id          = VALUES(pet_id),
+        file_name       = VALUES(file_name),
+        media_type      = VALUES(media_type),
+        mime_type       = VALUES(mime_type),
+        drive_path      = VALUES(drive_path),
+        file_size       = VALUES(file_size),
+        gemini_response = VALUES(gemini_response),
+        ranking         = VALUES(ranking),
+        updated_at      = CURRENT_TIMESTAMP
+    `;
+
+    const values = [
+      folder_name,
+      folder_id,
+      pet_id ?? null,
+      file_id,
+      file_name,
+      media_type,
+      mime_type ?? null,
+      drive_path ?? null,
+      file_size ? Number(file_size) : null,
+      geminiJson,
+      ranking ?? null,
+      status,
+    ];
+
+    this.#logger.debug(`Upserting media asset: ${file_name} (${file_id})`);
+    await this.#pool.query(sql, values);
+
+    const [rows] = await this.#pool.query(
+      `SELECT * FROM drive_media_assets WHERE file_id = ? LIMIT 1`,
+      [file_id]
+    );
+    return rows[0];
+  }
+
+  /**
+   * Retrieve all assets, with optional filters.
+   * @param {{ petId?: string, folderId?: string, limit?: number, offset?: number }} opts
+   */
+  async getAssets({ petId, folderId, limit = 100, offset = 0 } = {}) {
+    const conditions = [];
+    const values = [];
+
+    if (petId) {
+      conditions.push(`pet_id = ?`);
+      values.push(petId);
+    }
+    if (folderId) {
+      conditions.push(`folder_id = ?`);
+      values.push(folderId);
+    }
+
+    const where = conditions.length ? `WHERE ${conditions.join(" AND ")}` : "";
+    values.push(limit, offset);
+
+    const sql = `
+      SELECT * FROM drive_media_assets
+      ${where}
+      ORDER BY folder_name, file_name
+      LIMIT ? OFFSET ?
+    `;
+
+    const [rows] = await this.#pool.query(sql, values);
+    return rows;
+  }
+
+  /**
+   * Count total assets matching the same optional filters.
+   */
+  async countAssets({ petId, folderId } = {}) {
+    const conditions = [];
+    const values = [];
+
+    if (petId) {
+      conditions.push(`pet_id = ?`);
+      values.push(petId);
+    }
+    if (folderId) {
+      conditions.push(`folder_id = ?`);
+      values.push(folderId);
+    }
+
+    const where = conditions.length ? `WHERE ${conditions.join(" AND ")}` : "";
+    const sql = `SELECT COUNT(*) AS cnt FROM drive_media_assets ${where}`;
+    const [rows] = await this.#pool.query(sql, values);
+    return Number(rows[0].cnt);
+  }
+
+  /**
+   * Pending assets: ordered by file size (smallest first; unknown size last), then created_at, id.
+   * @param {{ limit?: number }} opts
+   */
+  async getPendingAssetsOrdered({ limit } = {}) {
+    const lim =
+      limit && Number.isFinite(limit) ? Math.min(Math.max(1, limit), 10_000) : null;
+    const orderBy = `ORDER BY (file_size IS NULL) ASC, file_size ASC, created_at ASC, id ASC`;
+    const sql = lim
+      ? `SELECT * FROM drive_media_assets
+         WHERE status = ?
+         ${orderBy}
+         LIMIT ?`
+      : `SELECT * FROM drive_media_assets
+         WHERE status = ?
+         ${orderBy}`;
+    const params = lim ? [DEFAULT_STATUS, lim] : [DEFAULT_STATUS];
+    const [rows] = await this.#pool.query(sql, params);
+    return rows;
+  }
+
+  /**
+   * Atomically: set asset status (only if still pending) and insert into image_process_queue.
+   * @param {object} row — drive_media_assets row
+   */
+  async tryMovePendingToImageQueue(row, nextStatus) {
+    return this.#tryMovePendingToProcessQueue("image", row, nextStatus);
+  }
+
+  /**
+   * Atomically: set asset status (only if still pending) and insert into video_process_queue.
+   */
+  async tryMovePendingToVideoQueue(row, nextStatus) {
+    return this.#tryMovePendingToProcessQueue("video", row, nextStatus);
+  }
+
+  async #tryMovePendingToProcessQueue(kind, row, nextStatus) {
+    const conn = await this.#pool.getConnection();
+    try {
+      await conn.beginTransaction();
+      const [u] = await conn.query(
+        `UPDATE drive_media_assets
+         SET status = ?, updated_at = CURRENT_TIMESTAMP
+         WHERE id = ? AND status = ?`,
+        [nextStatus, row.id, DEFAULT_STATUS]
+      );
+      if (u.affectedRows === 0) {
+        await conn.rollback();
+        return { ok: false, reason: "not_pending" };
+      }
+
+      const vals = [
+        row.id,
+        row.file_id,
+        row.file_name,
+        row.pet_id ?? null,
+        row.folder_id,
+        row.folder_name,
+        row.mime_type ?? null,
+        row.drive_path ?? null,
+        row.file_size != null ? Number(row.file_size) : null,
+      ];
+
+      if (kind === "image") {
+        await conn.query(
+          `INSERT INTO ${IMAGE_PROCESS_QUEUE_TABLE}
+            (drive_media_asset_id, file_id, file_name, pet_id, folder_id, folder_name,
+             mime_type, drive_path, file_size, row_status)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending')`,
+          vals
+        );
+      } else {
+        await conn.query(
+          `INSERT INTO ${VIDEO_PROCESS_QUEUE_TABLE}
+            (drive_media_asset_id, file_id, file_name, pet_id, folder_id, folder_name,
+             mime_type, drive_path, file_size, row_status)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending')`,
+          vals
+        );
+      }
+
+      await conn.commit();
+      return { ok: true };
+    } catch (err) {
+      await conn.rollback();
+      throw err;
+    } finally {
+      conn.release();
+    }
+  }
+
+  /** Rows in image queue, ordered by file size (smallest first) then id. */
+  async listImageProcessQueue() {
+    const [rows] = await this.#pool.query(
+      `SELECT * FROM ${IMAGE_PROCESS_QUEUE_TABLE}
+       ORDER BY (file_size IS NULL) ASC, file_size ASC, id ASC`
+    );
+    return rows;
+  }
+
+  /** Rows in video queue (FIFO-friendly: created_at, then id). */
+  async listVideoProcessQueue() {
+    const [rows] = await this.#pool.query(
+      `SELECT * FROM ${VIDEO_PROCESS_QUEUE_TABLE}
+       ORDER BY created_at ASC, id ASC`
+    );
+    return rows;
+  }
+
+  /**
+   * FIFO claim: oldest pending row → row_status `queued` (MySQL 8+ SKIP LOCKED).
+   * Ordered by created_at ASC, id ASC.
+   * @returns {Promise<object|null>} queue row or null
+   */
+  async claimNextVideoQueueRow() {
+    const conn = await this.#pool.getConnection();
+    try {
+      await conn.beginTransaction();
+      const [rows] = await conn.query(
+        `SELECT * FROM ${VIDEO_PROCESS_QUEUE_TABLE}
+         WHERE row_status = 'pending'
+         ORDER BY created_at ASC, id ASC
+         LIMIT 1
+         FOR UPDATE SKIP LOCKED`
+      );
+      const row = rows[0];
+      if (!row) {
+        await conn.commit();
+        return null;
+      }
+      const [u] = await conn.query(
+        `UPDATE ${VIDEO_PROCESS_QUEUE_TABLE}
+         SET row_status = 'queued'
+         WHERE id = ? AND row_status = 'pending'`,
+        [row.id]
+      );
+      if (u.affectedRows === 0) {
+        await conn.rollback();
+        return null;
+      }
+      await conn.commit();
+      const [out] = await this.#pool.query(
+        `SELECT * FROM ${VIDEO_PROCESS_QUEUE_TABLE} WHERE id = ? LIMIT 1`,
+        [row.id]
+      );
+      return out[0] ?? null;
+    } catch (err) {
+      await conn.rollback();
+      throw err;
+    } finally {
+      conn.release();
+    }
+  }
+
+  async completeVideoQueueRow(queueRowId) {
+    await this.#pool.query(
+      `UPDATE ${VIDEO_PROCESS_QUEUE_TABLE}
+       SET row_status = 'completed'
+       WHERE id = ?`,
+      [queueRowId]
+    );
+  }
+
+  async failVideoQueueRow(queueRowId) {
+    await this.#pool.query(
+      `UPDATE ${VIDEO_PROCESS_QUEUE_TABLE}
+       SET row_status = 'failed'
+       WHERE id = ?`,
+      [queueRowId]
+    );
+  }
+
+  /**
+   * FIFO claim: oldest pending row → row_status `processing` (MySQL 8+ SKIP LOCKED).
+   * @returns {Promise<object|null>} queue row or null
+   */
+  async claimNextImageQueueRow() {
+    const conn = await this.#pool.getConnection();
+    try {
+      await conn.beginTransaction();
+      const [rows] = await conn.query(
+        `SELECT * FROM ${IMAGE_PROCESS_QUEUE_TABLE}
+         WHERE row_status = 'pending'
+         ORDER BY id ASC
+         LIMIT 1
+         FOR UPDATE SKIP LOCKED`
+      );
+      const row = rows[0];
+      if (!row) {
+        await conn.commit();
+        return null;
+      }
+      const [u] = await conn.query(
+        `UPDATE ${IMAGE_PROCESS_QUEUE_TABLE}
+         SET row_status = 'processing'
+         WHERE id = ? AND row_status = 'pending'`,
+        [row.id]
+      );
+      if (u.affectedRows === 0) {
+        await conn.rollback();
+        return null;
+      }
+      await conn.commit();
+      const [out] = await this.#pool.query(
+        `SELECT * FROM ${IMAGE_PROCESS_QUEUE_TABLE} WHERE id = ? LIMIT 1`,
+        [row.id]
+      );
+      return out[0] ?? null;
+    } catch (err) {
+      await conn.rollback();
+      throw err;
+    } finally {
+      conn.release();
+    }
+  }
+
+  async completeImageQueueRow(queueRowId) {
+    await this.#pool.query(
+      `UPDATE ${IMAGE_PROCESS_QUEUE_TABLE}
+       SET row_status = 'completed'
+       WHERE id = ?`,
+      [queueRowId]
+    );
+  }
+
+  async failImageQueueRow(queueRowId) {
+    await this.#pool.query(
+      `UPDATE ${IMAGE_PROCESS_QUEUE_TABLE}
+       SET row_status = 'failed'
+       WHERE id = ?`,
+      [queueRowId]
+    );
+  }
+
+  /**
+   * Persist Gemini output on the asset; optional ranking; set workflow status (e.g. quality-check-completed).
+   */
+  async updateAssetGeminiResponse(driveMediaAssetId, geminiResponse, ranking, assetStatus) {
+    const jsonStr =
+      geminiResponse != null
+        ? typeof geminiResponse === "string"
+          ? geminiResponse
+          : JSON.stringify(geminiResponse)
+        : null;
+    await this.#pool.query(
+      `UPDATE drive_media_assets
+       SET gemini_response = ?,
+           ranking = COALESCE(?, ranking),
+           status = ?,
+           updated_at = CURRENT_TIMESTAMP
+       WHERE id = ?`,
+      [jsonStr, ranking ?? null, assetStatus, driveMediaAssetId]
+    );
+  }
+
+  async updateAssetStatusById(id, status) {
+    const [res] = await this.#pool.query(
+      `UPDATE drive_media_assets
+       SET status = ?, updated_at = CURRENT_TIMESTAMP
+       WHERE id = ?`,
+      [status, id]
+    );
+    if (res.affectedRows === 0) return null;
+    const [rows] = await this.#pool.query(
+      `SELECT * FROM drive_media_assets WHERE id = ? LIMIT 1`,
+      [id]
+    );
+    return rows[0] ?? null;
+  }
+
+  async updateAssetStatusByFileId(fileId, status) {
+    const [res] = await this.#pool.query(
+      `UPDATE drive_media_assets
+       SET status = ?, updated_at = CURRENT_TIMESTAMP
+       WHERE file_id = ?`,
+      [status, fileId]
+    );
+    if (res.affectedRows === 0) return null;
+    const [rows] = await this.#pool.query(
+      `SELECT * FROM drive_media_assets WHERE file_id = ? LIMIT 1`,
+      [fileId]
+    );
+    return rows[0] ?? null;
+  }
+
+  /** @param {{ id?: number, file_id?: string, status: string }} params */
+  async updateAssetStatus(params) {
+    const { id, file_id: fileId, status } = params;
+    if (!status || !ALL_STATUSES.has(status)) {
+      return { error: `Invalid status. Must be one of: ${[...ALL_STATUSES].join(", ")}` };
+    }
+    if (id != null) {
+      const row = await this.updateAssetStatusById(Number(id), status);
+      return row ? { row } : { error: "No row found for id" };
+    }
+    if (fileId) {
+      const row = await this.updateAssetStatusByFileId(fileId, status);
+      return row ? { row } : { error: "No row found for file_id" };
+    }
+    return { error: "Provide id or file_id" };
+  }
+
+  /**
+   * Progress for a puppy / pet: all rows + per-status counts.
+   * @param {string} petId
+   */
+  async getPetMediaProgress(petId) {
+    const rows = await this.getAssets({ petId, limit: 10_000, offset: 0 });
+    const byStatus = {};
+    for (const row of rows) {
+      const s = row.status || DEFAULT_STATUS;
+      byStatus[s] = (byStatus[s] || 0) + 1;
+    }
+    const images = rows.filter((r) => r.media_type === "image");
+    const videos = rows.filter((r) => r.media_type === "video");
+    return {
+      petId,
+      total: rows.length,
+      imageCount: images.length,
+      videoCount: videos.length,
+      byStatus,
+      files: rows.map((r) => ({
+        id: r.id,
+        file_id: r.file_id,
+        file_name: r.file_name,
+        media_type: r.media_type,
+        mime_type: r.mime_type,
+        status: r.status || DEFAULT_STATUS,
+        drive_path: r.drive_path,
+        created_at: r.created_at,
+        updated_at: r.updated_at,
+      })),
+    };
+  }
+}

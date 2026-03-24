@@ -1,0 +1,28 @@
+{
+  "name": "image-upload-automate",
+  "version": "1.0.0",
+  "description": "Node.js app to access Google Drive files and check image quality with Gemini AI",
+  "main": "src/index.js",
+  "type": "module",
+  "scripts": {
+    "start": "node src/index.js",
+    "dev": "nodemon src/index.js"
+  },
+  "keywords": [
+    "google-drive",
+    "gemini",
+    "image-quality"
+  ],
+  "license": "ISC",
+  "dependencies": {
+    "@aws-sdk/client-cognito-identity-provider": "^3.1011.0",
+    "@google-cloud/vertexai": "^1.10.2",
+    "dotenv": "^17.3.1",
+    "express": "^5.2.1",
+    "googleapis": "^171.4.0",
+    "mysql2": "^3.20.0"
+  },
+  "devDependencies": {
+    "nodemon": "^3.1.14"
+  }
+}
