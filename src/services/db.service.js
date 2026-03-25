@@ -1,5 +1,5 @@
 import { createLogger } from "../utils/logger.js";
-import { ALL_STATUSES } from "../queues/media-status.constants.js";
+import { ALL_STATUSES, IMAGE_STATUSES } from "../queues/media-status.constants.js";
 import {
   IMAGE_PROCESS_QUEUE_TABLE,
   VIDEO_PROCESS_QUEUE_TABLE,
@@ -474,5 +474,137 @@ export class DbService {
         updated_at: r.updated_at,
       })),
     };
+  }
+
+  /**
+   * JPEG assets that passed quality check and meet ranking threshold (for image generation).
+   * Ordered by pet_id, then id for stable grouping.
+   */
+  async listAssetsForImageGeneration({ rankingThreshold, petId, limit } = {}) {
+    const thr =
+      rankingThreshold != null && Number.isFinite(Number(rankingThreshold))
+        ? Number(rankingThreshold)
+        : 85;
+    const lim =
+      limit != null && Number.isFinite(Number(limit))
+        ? Math.min(Math.max(1, Number(limit)), 500)
+        : 500;
+
+    const conditions = [
+      `status = ?`,
+      `mime_type = ?`,
+      `ranking IS NOT NULL`,
+      `ranking >= ?`,
+    ];
+    const values = [IMAGE_STATUSES.QUALITY_CHECK_COMPLETED, "image/jpeg", thr];
+
+    if (petId) {
+      conditions.push(`pet_id = ?`);
+      values.push(petId);
+    }
+
+    const where = conditions.join(" AND ");
+    values.push(lim);
+
+    const sql = `
+      SELECT * FROM drive_media_assets
+      WHERE ${where}
+      ORDER BY pet_id IS NULL, pet_id ASC, id ASC
+      LIMIT ?
+    `;
+    const [rows] = await this.#pool.query(sql, values);
+    return rows;
+  }
+
+  /**
+   * @param {object} data
+   */
+  async insertGeneratedImage(data) {
+    const {
+      pet_id,
+      source_drive_media_asset_id,
+      source_file_id,
+      generated_drive_file_id,
+      generated_file_name,
+      drive_path,
+      mime_type,
+      status,
+      error_message,
+      variation_index,
+    } = data;
+
+    const [res] = await this.#pool.query(
+      `INSERT INTO generated_images
+        (pet_id, source_drive_media_asset_id, source_file_id, generated_drive_file_id,
+         generated_file_name, drive_path, mime_type, status, error_message, variation_index)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        pet_id ?? null,
+        source_drive_media_asset_id,
+        source_file_id,
+        generated_drive_file_id ?? null,
+        generated_file_name,
+        drive_path ?? null,
+        mime_type ?? null,
+        status,
+        error_message ?? null,
+        variation_index ?? null,
+      ]
+    );
+    const id = res.insertId;
+    const [rows] = await this.#pool.query(
+      `SELECT * FROM generated_images WHERE id = ? LIMIT 1`,
+      [id]
+    );
+    return rows[0];
+  }
+
+  /**
+   * Persist a muted-video pipeline outcome (Videos-muted upload).
+   * @param {object} data
+   */
+  async insertGeneratedVideo(data) {
+    const {
+      pet_id,
+      source_drive_media_asset_id,
+      source_file_id,
+      source_drive_path,
+      generated_drive_file_id,
+      generated_drive_media_asset_id,
+      generated_file_name,
+      drive_path,
+      mime_type,
+      file_size,
+      status,
+      error_message,
+    } = data;
+
+    const [res] = await this.#pool.query(
+      `INSERT INTO generated_videos
+        (pet_id, source_drive_media_asset_id, source_file_id, source_drive_path,
+         generated_drive_file_id, generated_drive_media_asset_id, generated_file_name,
+         drive_path, mime_type, file_size, status, error_message)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        pet_id ?? null,
+        source_drive_media_asset_id,
+        source_file_id,
+        source_drive_path ?? null,
+        generated_drive_file_id ?? null,
+        generated_drive_media_asset_id ?? null,
+        generated_file_name,
+        drive_path ?? null,
+        mime_type ?? null,
+        file_size != null ? Number(file_size) : null,
+        status,
+        error_message ?? null,
+      ]
+    );
+    const id = res.insertId;
+    const [rows] = await this.#pool.query(
+      `SELECT * FROM generated_videos WHERE id = ? LIMIT 1`,
+      [id]
+    );
+    return rows[0];
   }
 }

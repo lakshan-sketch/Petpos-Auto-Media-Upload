@@ -9,6 +9,7 @@ export function createMediaRouter({
   mediaEnqueueService,
   imageQueueProcessJob,
   videoQueueProcessJob,
+  imageGenerationJob,
 }) {
   const router = Router();
 
@@ -105,6 +106,40 @@ export function createMediaRouter({
       res.json({ success: true, ...snapshot });
     } catch (err) {
       logger.error("GET /api/media/queues failed", { message: err.message });
+      res.status(500).json({ success: false, error: err.message });
+    }
+  });
+
+  /**
+   * POST /api/media/generate-images
+   * Selects drive_media_assets with status quality-check-completed, mime image/jpeg, ranking >= threshold;
+   * groups by pet_id; for each source asset generates N variations via Vertex Gemini image model (Nano Banana);
+   * uploads under folder generated-images; inserts generated_images rows.
+   *
+   * Body (optional):
+   *   ranking_threshold   — min ranking (default from env IMAGE_GEN_RANKING_THRESHOLD or 85)
+   *   images_per_source   — variations per source file (default IMAGE_GEN_IMAGES_PER_SOURCE or 3, max 20)
+   *   max_source_assets   — cap on source rows this run (default IMAGE_GEN_MAX_SOURCE_ASSETS or 20)
+   *   pet_id              — only this pet_id
+   */
+  router.post("/generate-images", async (req, res) => {
+    const b = req.body ?? {};
+    logger.info("POST /api/media/generate-images", {
+      ranking_threshold: b.ranking_threshold,
+      images_per_source: b.images_per_source,
+      max_source_assets: b.max_source_assets,
+      pet_id: b.pet_id,
+    });
+    try {
+      const result = await imageGenerationJob.execute({
+        ranking_threshold: b.ranking_threshold,
+        images_per_source: b.images_per_source,
+        max_source_assets: b.max_source_assets,
+        pet_id: b.pet_id,
+      });
+      res.json({ success: true, ...result });
+    } catch (err) {
+      logger.error("generate-images failed", { message: err.message, stack: err.stack });
       res.status(500).json({ success: false, error: err.message });
     }
   });

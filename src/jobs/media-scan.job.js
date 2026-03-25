@@ -25,7 +25,7 @@ export class MediaScanJob {
     this.#config = config;
     this.#logger = createLogger("MediaScanJob");
   }
-
+   
   /**
    * Scans every subfolder inside /incoming on Google Drive.
    * For each media file (image or video) found, upserts a record in drive_media_assets.

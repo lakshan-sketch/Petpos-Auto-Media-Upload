@@ -3,6 +3,7 @@ import { getConfig } from "./config/index.js";
 import { AuthService } from "./services/auth.service.js";
 import { DriveService } from "./services/drive.service.js";
 import { GeminiService } from "./services/gemini.service.js";
+import { GeminiImageGenService } from "./services/gemini-image-gen.service.js";
 import { CognitoService } from "./services/cognito.service.js";
 import { PetposService } from "./services/petpos.service.js";
 import { DbService } from "./services/db.service.js";
@@ -12,6 +13,7 @@ import { PetIntakeJob } from "./jobs/pet-intake.job.js";
 import { MediaScanJob } from "./jobs/media-scan.job.js";
 import { ImageQueueProcessJob } from "./jobs/image-queue-process.job.js";
 import { VideoQueueProcessJob } from "./jobs/video-queue-process.job.js";
+import { ImageGenerationJob } from "./jobs/image-generation.job.js";
 import { Scheduler } from "./utils/scheduler.js";
 import { getDbPool } from "./db/client.js";
 import { runMigrations } from "./db/migrate.js";
@@ -36,6 +38,10 @@ async function bootstrap() {
     config,
     keyFilename: config.google.serviceAccountKeyPath,
   });
+  const geminiImageGenService = new GeminiImageGenService({
+    config,
+    keyFilename: config.google.serviceAccountKeyPath,
+  });
 
   // Auth / Petpos
   const cognitoService = new CognitoService(config);
@@ -54,6 +60,12 @@ async function bootstrap() {
   const videoQueueProcessJob = new VideoQueueProcessJob({
     dbService,
     driveService,
+    config,
+  });
+  const imageGenerationJob = new ImageGenerationJob({
+    dbService,
+    driveService,
+    geminiImageGenService,
     config,
   });
 
@@ -99,6 +111,7 @@ async function bootstrap() {
     mediaEnqueueService,
     imageQueueProcessJob,
     videoQueueProcessJob,
+    imageGenerationJob,
     dbService,
     scheduler,
     config,

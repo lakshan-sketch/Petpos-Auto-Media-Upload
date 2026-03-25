@@ -16,6 +16,7 @@ export function createServer({
   mediaEnqueueService,
   imageQueueProcessJob,
   videoQueueProcessJob,
+  imageGenerationJob,
   dbService,
   scheduler,
   config,
@@ -48,6 +49,7 @@ export function createServer({
       mediaEnqueueService,
       imageQueueProcessJob,
       videoQueueProcessJob,
+      imageGenerationJob,
     })
   );
 
@@ -90,6 +92,7 @@ export function createServer({
           logger.info("  GET  /api/media/queues");
           logger.info("  GET  /api/media/progress/:petId");
           logger.info("  PATCH /api/media/assets/status");
+          logger.info("  POST /api/media/generate-images");
           logger.info("  POST /api/media/process-image-queue");
           logger.info("  POST /api/media/process-video-queue");
           resolve(server);

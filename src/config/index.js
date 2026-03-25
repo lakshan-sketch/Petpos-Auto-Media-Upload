@@ -2,6 +2,7 @@ import { resolve } from "path";
 import { existsSync, readFileSync } from "fs";
 
 const DEFAULT_GEMINI_PROMPT = "./prompt/image-quality-assessment.md";
+const DEFAULT_IMAGE_GENERATE_PROMPT = "./prompt/image-generate.md";
 
 /**
  * Strip accidental inline notes from .env (e.g. `path  (Vertex note)` or `path # comment`).
@@ -81,6 +82,31 @@ class AppConfig {
         promptPath: resolve(
           sanitizeEnvFilePath(process.env.GEMINI_PROMPT_PATH) || DEFAULT_GEMINI_PROMPT
         ),
+        imageGenModel:
+          process.env.VERTEX_IMAGE_GEN_MODEL || "gemini-2.5-flash-image",
+        imageGenLocation:
+          sanitizeEnvFilePath(process.env.VERTEX_IMAGE_GEN_LOCATION) ||
+          process.env.VERTEX_LOCATION ||
+          "us-central1",
+        imageGeneratePromptPath: resolve(
+          sanitizeEnvFilePath(process.env.IMAGE_GENERATE_PROMPT_PATH) ||
+            DEFAULT_IMAGE_GENERATE_PROMPT
+        ),
+      },
+      imageGeneration: {
+        defaultRankingThreshold: (() => {
+          const n = Number.parseFloat(process.env.IMAGE_GEN_RANKING_THRESHOLD || "85");
+          return Number.isFinite(n) ? n : 85;
+        })(),
+        defaultImagesPerSource: (() => {
+          const n = parseInt(process.env.IMAGE_GEN_IMAGES_PER_SOURCE || "3", 10);
+          return Number.isFinite(n) && n > 0 ? n : 3;
+        })(),
+        defaultMaxSourceAssets: (() => {
+          const n = parseInt(process.env.IMAGE_GEN_MAX_SOURCE_ASSETS || "20", 10);
+          return Number.isFinite(n) && n > 0 ? n : 20;
+        })(),
+        generatedFolderName: process.env.IMAGE_GEN_DRIVE_FOLDER || "generated-images",
       },
       cron: {
         driveSyncEnabled: process.env.DRIVE_SYNC_ENABLED === "true",
@@ -158,6 +184,10 @@ class AppConfig {
 
   get logLevel() {
     return this.#config.logLevel;
+  }
+
+  get imageGeneration() {
+    return { ...this.#config.imageGeneration };
   }
 }
 

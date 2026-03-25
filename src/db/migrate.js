@@ -136,5 +136,59 @@ export async function runMigrations(pool) {
     logger.info("Index idx_video_queue_status_id: already exists");
   }
 
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS generated_images (
+      id                         INT AUTO_INCREMENT PRIMARY KEY,
+      pet_id                     VARCHAR(255)   NULL,
+      source_drive_media_asset_id INT           NOT NULL,
+      source_file_id             VARCHAR(512)   NOT NULL,
+      generated_drive_file_id    VARCHAR(512)   NULL,
+      generated_file_name        VARCHAR(512)   NOT NULL,
+      drive_path                 TEXT           NULL,
+      mime_type                  VARCHAR(255)   NULL,
+      status                     VARCHAR(64)    NOT NULL DEFAULT 'pending',
+      error_message              TEXT           NULL,
+      variation_index            INT            NULL,
+      created_at                 TIMESTAMP      NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      updated_at                 TIMESTAMP      NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+      KEY idx_generated_images_pet (pet_id),
+      KEY idx_generated_images_source (source_drive_media_asset_id),
+      CONSTRAINT fk_generated_images_dma
+        FOREIGN KEY (source_drive_media_asset_id) REFERENCES drive_media_assets (id)
+        ON DELETE CASCADE
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+  `);
+  logger.info("Table generated_images: OK");
+
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS generated_videos (
+      id                              INT AUTO_INCREMENT PRIMARY KEY,
+      pet_id                          VARCHAR(255)   NULL,
+      source_drive_media_asset_id     INT            NOT NULL,
+      source_file_id                  VARCHAR(512)   NOT NULL,
+      source_drive_path               TEXT           NULL,
+      generated_drive_file_id         VARCHAR(512)   NULL,
+      generated_drive_media_asset_id  INT            NULL,
+      generated_file_name             VARCHAR(512)   NOT NULL,
+      drive_path                      TEXT           NULL,
+      mime_type                       VARCHAR(255)   NULL,
+      file_size                       BIGINT         NULL,
+      status                          VARCHAR(64)    NOT NULL DEFAULT 'pending',
+      error_message                   TEXT           NULL,
+      created_at                      TIMESTAMP      NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      updated_at                      TIMESTAMP      NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+      KEY idx_generated_videos_pet (pet_id),
+      KEY idx_generated_videos_source (source_drive_media_asset_id),
+      KEY idx_generated_videos_new_asset (generated_drive_media_asset_id),
+      CONSTRAINT fk_generated_videos_source_dma
+        FOREIGN KEY (source_drive_media_asset_id) REFERENCES drive_media_assets (id)
+        ON DELETE CASCADE,
+      CONSTRAINT fk_generated_videos_new_dma
+        FOREIGN KEY (generated_drive_media_asset_id) REFERENCES drive_media_assets (id)
+        ON DELETE SET NULL
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+  `);
+  logger.info("Table generated_videos: OK");
+
   logger.info("Migrations complete.");
 }

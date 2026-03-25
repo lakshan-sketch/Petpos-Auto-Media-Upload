@@ -3,6 +3,7 @@ import { join } from "path";
 import { randomBytes } from "crypto";
 import { createLogger } from "../utils/logger.js";
 import { VIDEO_STATUSES } from "../queues/media-status.constants.js";
+import { GENERATED_VIDEO_STATUS } from "../constants/generated-video-status.js";
 import { muteVideoToFile } from "../services/video-mute.service.js";
 
 /**
@@ -115,6 +116,26 @@ export class VideoQueueProcessJob {
         entry.newFileId = uploaded.id;
         entry.newAssetId = newAsset?.id ?? null;
         processed += 1;
+
+        try {
+          await this.#dbService.insertGeneratedVideo({
+            pet_id: queueRow.pet_id,
+            source_drive_media_asset_id: queueRow.drive_media_asset_id,
+            source_file_id: queueRow.file_id,
+            source_drive_path: queueRow.drive_path ?? null,
+            generated_drive_file_id: uploaded.id,
+            generated_drive_media_asset_id: newAsset?.id ?? null,
+            generated_file_name: outputFileName,
+            drive_path: drivePath,
+            mime_type: mimeType,
+            file_size: fileSize,
+            status: GENERATED_VIDEO_STATUS.COMPLETED,
+          });
+        } catch (persistErr) {
+          this.#logger.error(`generated_videos insert failed queue=${queueRow.id}`, {
+            message: persistErr.message,
+          });
+        }
       } catch (err) {
         this.#logger.error(`Video queue item failed id=${queueRow.id}`, {
           message: err.message,
@@ -127,6 +148,21 @@ export class VideoQueueProcessJob {
           );
         } catch (e2) {
           this.#logger.error("Cleanup after failure also failed", { message: e2.message });
+        }
+        try {
+          await this.#dbService.insertGeneratedVideo({
+            pet_id: queueRow.pet_id,
+            source_drive_media_asset_id: queueRow.drive_media_asset_id,
+            source_file_id: queueRow.file_id,
+            source_drive_path: queueRow.drive_path ?? null,
+            generated_file_name: `(failed)-${queueRow.file_name}`,
+            status: GENERATED_VIDEO_STATUS.FAILED,
+            error_message: err.message || String(err),
+          });
+        } catch (persistErr) {
+          this.#logger.error(`generated_videos failed-row insert error queue=${queueRow.id}`, {
+            message: persistErr.message,
+          });
         }
         entry.outcome = "failed";
         entry.error = err.message;
