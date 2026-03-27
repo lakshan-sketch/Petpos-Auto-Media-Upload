@@ -34,6 +34,7 @@ export class DbService {
       gemini_response = null,
       ranking = null,
       status = DEFAULT_STATUS,
+      pet_media_collection_id = null,
     } = data;
 
     const geminiJson =
@@ -46,21 +47,23 @@ export class DbService {
     const sql = `
       INSERT INTO drive_media_assets
         (folder_name, folder_id, pet_id, file_id, file_name,
-         media_type, mime_type, drive_path, file_size, gemini_response, ranking, status)
+         media_type, mime_type, drive_path, file_size, gemini_response, ranking, status,
+         image_generate_status, pet_media_collection_id)
       VALUES
-        (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?)
       ON DUPLICATE KEY UPDATE
-        folder_name     = VALUES(folder_name),
-        folder_id       = VALUES(folder_id),
-        pet_id          = VALUES(pet_id),
-        file_name       = VALUES(file_name),
-        media_type      = VALUES(media_type),
-        mime_type       = VALUES(mime_type),
-        drive_path      = VALUES(drive_path),
-        file_size       = VALUES(file_size),
-        gemini_response = VALUES(gemini_response),
-        ranking         = VALUES(ranking),
-        updated_at      = CURRENT_TIMESTAMP
+        folder_name              = VALUES(folder_name),
+        folder_id                = VALUES(folder_id),
+        pet_id                   = VALUES(pet_id),
+        file_name                = VALUES(file_name),
+        media_type               = VALUES(media_type),
+        mime_type                = VALUES(mime_type),
+        drive_path               = VALUES(drive_path),
+        file_size                = VALUES(file_size),
+        gemini_response          = VALUES(gemini_response),
+        ranking                  = VALUES(ranking),
+        pet_media_collection_id  = COALESCE(VALUES(pet_media_collection_id), pet_media_collection_id),
+        updated_at               = CURRENT_TIMESTAMP
     `;
 
     const values = [
@@ -76,6 +79,7 @@ export class DbService {
       geminiJson,
       ranking ?? null,
       status,
+      pet_media_collection_id,
     ];
 
     this.#logger.debug(`Upserting media asset: ${file_name} (${file_id})`);
@@ -469,6 +473,8 @@ export class DbService {
         media_type: r.media_type,
         mime_type: r.mime_type,
         status: r.status || DEFAULT_STATUS,
+        image_generate_status: r.image_generate_status ?? null,
+        pet_media_collection_id: r.pet_media_collection_id ?? null,
         drive_path: r.drive_path,
         created_at: r.created_at,
         updated_at: r.updated_at,
@@ -477,8 +483,8 @@ export class DbService {
   }
 
   /**
-   * JPEG assets that passed quality check and meet ranking threshold (for image generation).
-   * Ordered by pet_id, then id for stable grouping.
+   * JPEG assets that passed quality check, meet ranking threshold, and have not completed image generation.
+   * Ranking may be stored 0–100, 0–10, or 0–1; threshold compares accordingly.
    */
   async listAssetsForImageGeneration({ rankingThreshold, petId, limit } = {}) {
     const thr =
@@ -494,9 +500,14 @@ export class DbService {
       `status = ?`,
       `mime_type = ?`,
       `ranking IS NOT NULL`,
-      `ranking >= ?`,
+      `(
+        ranking >= ?
+        OR (ranking > 0 AND ranking <= 10 AND (ranking * 10) >= ?)
+        OR (ranking > 0 AND ranking < 1 AND (ranking * 100) >= ?)
+      )`,
+      `(image_generate_status IS NULL OR image_generate_status = '')`,
     ];
-    const values = [IMAGE_STATUSES.QUALITY_CHECK_COMPLETED, "image/jpeg", thr];
+    const values = [IMAGE_STATUSES.QUALITY_CHECK_COMPLETED, "image/jpeg", thr, thr, thr];
 
     if (petId) {
       conditions.push(`pet_id = ?`);
@@ -509,7 +520,7 @@ export class DbService {
     const sql = `
       SELECT * FROM drive_media_assets
       WHERE ${where}
-      ORDER BY pet_id IS NULL, pet_id ASC, id ASC
+      ORDER BY pet_id IS NULL, pet_id ASC, ranking DESC, id ASC
       LIMIT ?
     `;
     const [rows] = await this.#pool.query(sql, values);
@@ -606,5 +617,282 @@ export class DbService {
       [id]
     );
     return rows[0];
+  }
+
+  // ═══════════════════════════════════════════════════════════════════════════
+  //  pet_media_collection
+  // ═══════════════════════════════════════════════════════════════════════════
+
+  async createPetMediaCollection(petId, notes = null) {
+    const [res] = await this.#pool.query(
+      `INSERT INTO pet_media_collection (pet_id, status, notes) VALUES (?, 'pending', ?)`,
+      [petId, notes]
+    );
+    const id = res.insertId;
+    const [rows] = await this.#pool.query(
+      `SELECT * FROM pet_media_collection WHERE id = ? LIMIT 1`,
+      [id]
+    );
+    return rows[0];
+  }
+
+  /**
+   * Returns the most recent pending collection for a pet, or creates one.
+   */
+  async findOrCreatePetMediaCollection(petId, notes = null) {
+    const [existing] = await this.#pool.query(
+      `SELECT * FROM pet_media_collection
+       WHERE pet_id = ? AND status = 'pending'
+       ORDER BY created_at DESC
+       LIMIT 1`,
+      [petId]
+    );
+    if (existing[0]) return existing[0];
+    return this.createPetMediaCollection(petId, notes);
+  }
+
+  async getPetMediaCollection(id) {
+    const [rows] = await this.#pool.query(
+      `SELECT * FROM pet_media_collection WHERE id = ? LIMIT 1`,
+      [id]
+    );
+    return rows[0] ?? null;
+  }
+
+  async getPetMediaCollectionsByPetId(petId) {
+    const [rows] = await this.#pool.query(
+      `SELECT * FROM pet_media_collection WHERE pet_id = ? ORDER BY created_at DESC`,
+      [petId]
+    );
+    return rows;
+  }
+
+  async updatePetMediaCollectionStatus(id, status, notes) {
+    await this.#pool.query(
+      `UPDATE pet_media_collection
+       SET status = ?, notes = COALESCE(?, notes), updated_at = CURRENT_TIMESTAMP
+       WHERE id = ?`,
+      [status, notes ?? null, id]
+    );
+    return this.getPetMediaCollection(id);
+  }
+
+  /**
+   * All drive_media_assets belonging to a given collection.
+   */
+  async getAssetsByCollectionId(collectionId) {
+    const [rows] = await this.#pool.query(
+      `SELECT * FROM drive_media_assets
+       WHERE pet_media_collection_id = ?
+       ORDER BY id ASC`,
+      [collectionId]
+    );
+    return rows;
+  }
+
+  // ═══════════════════════════════════════════════════════════════════════════
+  //  Pet-scoped helpers (used by media-pipeline-orchestrator)
+  // ═══════════════════════════════════════════════════════════════════════════
+
+  async getPendingAssetsOrderedForPet({ petId, limit } = {}) {
+    if (!petId) return [];
+    const lim =
+      limit && Number.isFinite(limit) ? Math.min(Math.max(1, limit), 10_000) : null;
+    const orderBy = `ORDER BY (file_size IS NULL) ASC, file_size ASC, created_at ASC, id ASC`;
+    const sql = lim
+      ? `SELECT * FROM drive_media_assets
+         WHERE status = ? AND pet_id = ?
+         ${orderBy}
+         LIMIT ?`
+      : `SELECT * FROM drive_media_assets
+         WHERE status = ? AND pet_id = ?
+         ${orderBy}`;
+    const params = lim ? [DEFAULT_STATUS, petId, lim] : [DEFAULT_STATUS, petId];
+    const [rows] = await this.#pool.query(sql, params);
+    return rows;
+  }
+
+  async claimNextVideoQueueRowForPet(petId) {
+    if (petId == null || petId === "") return null;
+    const conn = await this.#pool.getConnection();
+    try {
+      await conn.beginTransaction();
+      const [rows] = await conn.query(
+        `SELECT * FROM ${VIDEO_PROCESS_QUEUE_TABLE}
+         WHERE row_status = 'pending' AND pet_id = ?
+         ORDER BY created_at ASC, id ASC
+         LIMIT 1
+         FOR UPDATE SKIP LOCKED`,
+        [petId]
+      );
+      const row = rows[0];
+      if (!row) { await conn.commit(); return null; }
+      const [u] = await conn.query(
+        `UPDATE ${VIDEO_PROCESS_QUEUE_TABLE}
+         SET row_status = 'queued'
+         WHERE id = ? AND row_status = 'pending'`,
+        [row.id]
+      );
+      if (u.affectedRows === 0) { await conn.rollback(); return null; }
+      await conn.commit();
+      const [out] = await this.#pool.query(
+        `SELECT * FROM ${VIDEO_PROCESS_QUEUE_TABLE} WHERE id = ? LIMIT 1`,
+        [row.id]
+      );
+      return out[0] ?? null;
+    } catch (err) {
+      await conn.rollback();
+      throw err;
+    } finally {
+      conn.release();
+    }
+  }
+
+  async claimNextImageQueueRowForPet(petId) {
+    if (petId == null || petId === "") return null;
+    const conn = await this.#pool.getConnection();
+    try {
+      await conn.beginTransaction();
+      const [rows] = await conn.query(
+        `SELECT * FROM ${IMAGE_PROCESS_QUEUE_TABLE}
+         WHERE row_status = 'pending' AND pet_id = ?
+         ORDER BY id ASC
+         LIMIT 1
+         FOR UPDATE SKIP LOCKED`,
+        [petId]
+      );
+      const row = rows[0];
+      if (!row) { await conn.commit(); return null; }
+      const [u] = await conn.query(
+        `UPDATE ${IMAGE_PROCESS_QUEUE_TABLE}
+         SET row_status = 'processing'
+         WHERE id = ? AND row_status = 'pending'`,
+        [row.id]
+      );
+      if (u.affectedRows === 0) { await conn.rollback(); return null; }
+      await conn.commit();
+      const [out] = await this.#pool.query(
+        `SELECT * FROM ${IMAGE_PROCESS_QUEUE_TABLE} WHERE id = ? LIMIT 1`,
+        [row.id]
+      );
+      return out[0] ?? null;
+    } catch (err) {
+      await conn.rollback();
+      throw err;
+    } finally {
+      conn.release();
+    }
+  }
+
+  async updateAssetImageGenerateStatus(driveMediaAssetId, imageGenerateStatus) {
+    await this.#pool.query(
+      `UPDATE drive_media_assets
+       SET image_generate_status = ?, updated_at = CURRENT_TIMESTAMP
+       WHERE id = ?`,
+      [imageGenerateStatus, driveMediaAssetId]
+    );
+  }
+
+  /**
+   * Pet ids with any pending work (enqueue, queue processing, or eligible image generation).
+   */
+  async listPetIdsWithAutomationWork(rankingThreshold) {
+    const thr =
+      rankingThreshold != null && Number.isFinite(Number(rankingThreshold))
+        ? Number(rankingThreshold)
+        : 85;
+    const [rows] = await this.#pool.query(
+      `
+      SELECT p.pet_id, MIN(o.first_id) AS sort_key
+      FROM (
+        SELECT DISTINCT pet_id FROM drive_media_assets
+        WHERE pet_id IS NOT NULL AND pet_id != '' AND status = ?
+        UNION
+        SELECT DISTINCT pet_id FROM ${VIDEO_PROCESS_QUEUE_TABLE}
+        WHERE pet_id IS NOT NULL AND pet_id != ''
+          AND row_status NOT IN ('completed', 'failed')
+        UNION
+        SELECT DISTINCT pet_id FROM ${IMAGE_PROCESS_QUEUE_TABLE}
+        WHERE pet_id IS NOT NULL AND pet_id != ''
+          AND row_status NOT IN ('completed', 'failed')
+        UNION
+        SELECT DISTINCT d.pet_id FROM drive_media_assets d
+        WHERE d.pet_id IS NOT NULL AND d.pet_id != ''
+          AND d.media_type = 'image'
+          AND d.status = ?
+          AND d.mime_type = 'image/jpeg'
+          AND d.ranking IS NOT NULL
+          AND (
+            d.ranking >= ?
+            OR (d.ranking > 0 AND d.ranking <= 10 AND (d.ranking * 10) >= ?)
+            OR (d.ranking > 0 AND d.ranking < 1 AND (d.ranking * 100) >= ?)
+          )
+          AND (d.image_generate_status IS NULL OR d.image_generate_status = '')
+      ) AS p
+      JOIN (
+        SELECT pet_id, MIN(id) AS first_id
+        FROM drive_media_assets
+        WHERE pet_id IS NOT NULL AND pet_id != ''
+        GROUP BY pet_id
+      ) AS o ON o.pet_id = p.pet_id
+      GROUP BY p.pet_id
+      ORDER BY sort_key ASC, p.pet_id ASC
+      `,
+      [DEFAULT_STATUS, IMAGE_STATUSES.QUALITY_CHECK_COMPLETED, thr, thr, thr]
+    );
+    return rows.map((r) => r.pet_id);
+  }
+
+  async isPetReadyForImageGeneration(petId) {
+    if (petId == null || petId === "") return false;
+    const [rows] = await this.#pool.query(
+      `
+      SELECT
+        NOT EXISTS (
+          SELECT 1 FROM drive_media_assets d
+          WHERE d.pet_id = ? AND d.media_type = 'video'
+            AND d.status IN ('pending', 'preprocessing-queued')
+        ) AS v_assets_ok,
+        NOT EXISTS (
+          SELECT 1 FROM drive_media_assets d
+          WHERE d.pet_id = ? AND d.media_type = 'image'
+            AND d.status IN ('pending', 'quality-check-queued')
+        ) AS i_assets_ok,
+        NOT EXISTS (
+          SELECT 1 FROM ${VIDEO_PROCESS_QUEUE_TABLE} q
+          WHERE q.pet_id = ? AND q.row_status NOT IN ('completed', 'failed')
+        ) AS v_queue_ok,
+        NOT EXISTS (
+          SELECT 1 FROM ${IMAGE_PROCESS_QUEUE_TABLE} q
+          WHERE q.pet_id = ? AND q.row_status NOT IN ('completed', 'failed')
+        ) AS i_queue_ok
+      `,
+      [petId, petId, petId, petId]
+    );
+    const r = rows[0];
+    return Boolean(r?.v_assets_ok && r?.i_assets_ok && r?.v_queue_ok && r?.i_queue_ok);
+  }
+
+  async countEligibleImagesForGeneration(petId, rankingThreshold) {
+    const thr =
+      rankingThreshold != null && Number.isFinite(Number(rankingThreshold))
+        ? Number(rankingThreshold)
+        : 85;
+    const [rows] = await this.#pool.query(
+      `SELECT COUNT(*) AS cnt FROM drive_media_assets
+       WHERE pet_id = ?
+         AND media_type = 'image'
+         AND status = ?
+         AND mime_type = 'image/jpeg'
+         AND ranking IS NOT NULL
+         AND (
+           ranking >= ?
+           OR (ranking > 0 AND ranking <= 10 AND (ranking * 10) >= ?)
+           OR (ranking > 0 AND ranking < 1 AND (ranking * 100) >= ?)
+         )
+         AND (image_generate_status IS NULL OR image_generate_status = '')`,
+      [petId, IMAGE_STATUSES.QUALITY_CHECK_COMPLETED, thr, thr, thr]
+    );
+    return Number(rows[0]?.cnt ?? 0);
   }
 }

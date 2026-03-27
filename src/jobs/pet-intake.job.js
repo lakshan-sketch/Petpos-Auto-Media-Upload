@@ -173,8 +173,13 @@ export class PetIntakeJob {
       await this.#driveService.moveFolder(folderId, incomingFolderId);
       this.#logger.info(`    ✓ Move complete`);
 
-      // Scan media files and save to DB
-      const mediaSummary = await this.#scanFolderMedia(folderId, folderName, petId);
+      const collection = await this.#dbService.findOrCreatePetMediaCollection(
+        petId,
+        `Intake from folder "${folderName}"`
+      );
+      this.#logger.info(`    Collection id=${collection.id} (status=${collection.status})`);
+
+      const mediaSummary = await this.#scanFolderMedia(folderId, folderName, petId, collection.id);
 
       return {
         folderName,
@@ -183,6 +188,7 @@ export class PetIntakeJob {
         petExists: true,
         destination: INCOMING_FOLDER_NAME,
         destinationFolderId: incomingFolderId,
+        petMediaCollectionId: collection.id,
         mediaSaved: mediaSummary,
       };
     }
@@ -192,7 +198,7 @@ export class PetIntakeJob {
    * After a folder is moved to /incoming, list its media files (images & videos)
    * and upsert each one into the drive_media_assets table.
    */
-  async #scanFolderMedia(folderId, folderName, petId) {
+  async #scanFolderMedia(folderId, folderName, petId, collectionId = null) {
     this.#logger.info(`    ─── Scanning media in "${folderName}" ───`);
 
     const files = await this.#driveService.listFiles(folderId);
@@ -221,6 +227,7 @@ export class PetIntakeJob {
         file_size: file.size ? Number(file.size) : null,
         gemini_response: null,
         ranking: null,
+        pet_media_collection_id: collectionId,
       };
 
       try {

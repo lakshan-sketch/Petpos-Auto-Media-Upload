@@ -190,5 +190,59 @@ export async function runMigrations(pool) {
   `);
   logger.info("Table generated_videos: OK");
 
+  // ── image_generate_status column on drive_media_assets ─────────────────────
+  const [igsCol] = await pool.query(
+    `SELECT COUNT(*) AS c FROM INFORMATION_SCHEMA.COLUMNS
+     WHERE TABLE_SCHEMA = DATABASE()
+       AND TABLE_NAME = 'drive_media_assets'
+       AND COLUMN_NAME = 'image_generate_status'`
+  );
+  if (Number(igsCol[0]?.c) === 0) {
+    await pool.query(
+      `ALTER TABLE drive_media_assets
+       ADD COLUMN image_generate_status VARCHAR(64) NULL,
+       ADD KEY idx_drive_media_image_gen (pet_id, image_generate_status)`
+    );
+    logger.info("Column drive_media_assets.image_generate_status: OK");
+  } else {
+    logger.info("Column drive_media_assets.image_generate_status: already exists");
+  }
+
+  // ── pet_media_collection ──────────────────────────────────────────────────
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS pet_media_collection (
+      id          INT AUTO_INCREMENT PRIMARY KEY,
+      pet_id      VARCHAR(255)   NOT NULL,
+      status      VARCHAR(64)    NOT NULL DEFAULT 'pending',
+      notes       TEXT           NULL,
+      created_at  TIMESTAMP      NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      updated_at  TIMESTAMP      NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+      KEY idx_pmc_pet_id (pet_id),
+      KEY idx_pmc_status (status)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+  `);
+  logger.info("Table pet_media_collection: OK");
+
+  // ── FK column on drive_media_assets → pet_media_collection ────────────────
+  const [pmcCol] = await pool.query(
+    `SELECT COUNT(*) AS c FROM INFORMATION_SCHEMA.COLUMNS
+     WHERE TABLE_SCHEMA = DATABASE()
+       AND TABLE_NAME = 'drive_media_assets'
+       AND COLUMN_NAME = 'pet_media_collection_id'`
+  );
+  if (Number(pmcCol[0]?.c) === 0) {
+    await pool.query(
+      `ALTER TABLE drive_media_assets
+       ADD COLUMN pet_media_collection_id INT NULL,
+       ADD KEY idx_dma_pmc (pet_media_collection_id),
+       ADD CONSTRAINT fk_dma_pmc
+         FOREIGN KEY (pet_media_collection_id) REFERENCES pet_media_collection (id)
+         ON DELETE SET NULL`
+    );
+    logger.info("Column drive_media_assets.pet_media_collection_id: OK");
+  } else {
+    logger.info("Column drive_media_assets.pet_media_collection_id: already exists");
+  }
+
   logger.info("Migrations complete.");
 }
