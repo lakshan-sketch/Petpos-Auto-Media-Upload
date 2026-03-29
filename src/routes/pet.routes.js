@@ -3,7 +3,7 @@ import { createLogger } from "../utils/logger.js";
 
 const logger = createLogger("PetRoutes");
 
-export function createPetRouter({ petIntakeJob, petposService, cognitoService }) {
+export function createPetRouter({ petIntakeJob, petposService, cognitoService, dbService }) {
   const router = Router();
 
   router.get("/connectivity", async (_req, res) => {
@@ -93,6 +93,49 @@ export function createPetRouter({ petIntakeJob, petposService, cognitoService })
       res.json({ success: true, petId, ...result });
     } catch (err) {
       logger.error(`POST /api/pet/verify/${req.params.petId} — failed`, {
+        error: err.message,
+        stack: err.stack,
+      });
+      res.status(500).json({ success: false, error: err.message });
+    }
+  });
+
+  /**
+   * GET /api/pet/collections
+   * All pet_media_collection rows with status = 'media_processing_completed',
+   * each including nested drive_media_assets, generated_images, generated_videos.
+   */
+  router.get("/collections", async (_req, res) => {
+    logger.info("GET /api/pet/collections — fetching completed collections");
+    try {
+      const collections = await dbService.getCompletedCollectionsWithDetails();
+      res.json({ success: true, count: collections.length, collections });
+    } catch (err) {
+      logger.error("GET /api/pet/collections — failed", {
+        error: err.message,
+        stack: err.stack,
+      });
+      res.status(500).json({ success: false, error: err.message });
+    }
+  });
+
+  /**
+   * GET /api/pet/collections/:petId
+   * Single (most recent) pet_media_collection for a given pet_id,
+   * with nested drive_media_assets, generated_images, generated_videos.
+   */
+  router.get("/collections/:petId", async (req, res) => {
+    const { petId } = req.params;
+    logger.info(`GET /api/pet/collections/${petId}`);
+    try {
+      const collection = await dbService.getCollectionDetailsByPetId(petId);
+      if (!collection) {
+        res.status(404).json({ success: false, error: `No collection found for pet_id "${petId}"` });
+        return;
+      }
+      res.json({ success: true, collection });
+    } catch (err) {
+      logger.error(`GET /api/pet/collections/${petId} — failed`, {
         error: err.message,
         stack: err.stack,
       });

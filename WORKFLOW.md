@@ -220,6 +220,8 @@ Browser/Postman receives response
 | GET | `/api/drive/tree` | Full recursive folder tree with all contents |
 | POST | `/api/drive/sync` | Manually trigger a sync job |
 | GET | `/api/drive/sync/status` | Check cron job status |
+| GET | `/api/pet/collections` | All completed `pet_media_collection` with nested assets & generated media |
+| GET | `/api/pet/collections/:petId` | Single collection for a pet with nested details |
 | POST | `/api/media/scan-incoming` | Scan `/incoming` subfolders → `drive_media_assets` |
 | GET | `/api/media/assets` | List media DB rows (optional `pet_id`, `folder_id`) |
 | POST | `/api/media/enqueue-pending` | Move `pending` → MySQL `image_process_queue` / `video_process_queue` + `*-queued` (order: file size ASC) |

@@ -690,6 +690,119 @@ export class DbService {
     return rows;
   }
 
+  /**
+   * All completed collections (status = 'media_processing_completed') with nested
+   * drive_media_assets, generated_images, and generated_videos for each.
+   */
+  async getCompletedCollectionsWithDetails() {
+    const [collections] = await this.#pool.query(
+      `SELECT * FROM pet_media_collection
+       WHERE status = 'media_processing_completed'
+       ORDER BY created_at DESC`
+    );
+
+    const results = [];
+    for (const col of collections) {
+      const [assets] = await this.#pool.query(
+        `SELECT id, folder_name, folder_id, pet_id, media_type, mime_type,
+                status, image_generate_status, drive_path, file_size,
+                created_at, updated_at
+         FROM drive_media_assets
+         WHERE pet_media_collection_id = ?
+         ORDER BY id ASC`,
+        [col.id]
+      );
+      const [images] = await this.#pool.query(
+        `SELECT id, source_drive_media_asset_id, source_file_id,
+                generated_drive_file_id, generated_file_name, drive_path,
+                mime_type, status, variation_index, created_at
+         FROM generated_images
+         WHERE pet_id = ?
+         ORDER BY id ASC`,
+        [col.pet_id]
+      );
+      const [videos] = await this.#pool.query(
+        `SELECT id, source_drive_media_asset_id, source_file_id,
+                source_drive_path, generated_drive_file_id,
+                generated_file_name, drive_path, mime_type, file_size,
+                status, created_at
+         FROM generated_videos
+         WHERE pet_id = ?
+         ORDER BY id ASC`,
+        [col.pet_id]
+      );
+
+      results.push({
+        id: col.id,
+        pet_id: col.pet_id,
+        status: col.status,
+        notes: col.notes,
+        created_at: col.created_at,
+        updated_at: col.updated_at,
+        drive_media_assets: assets,
+        generated_images: images,
+        generated_videos: videos,
+      });
+    }
+    return results;
+  }
+
+  /**
+   * Single collection for a given pet_id (most recent) with nested details.
+   */
+  async getCollectionDetailsByPetId(petId) {
+    const [cols] = await this.#pool.query(
+      `SELECT * FROM pet_media_collection
+       WHERE pet_id = ?
+       ORDER BY created_at DESC
+       LIMIT 1`,
+      [petId]
+    );
+    const col = cols[0];
+    if (!col) return null;
+
+    const [assets] = await this.#pool.query(
+      `SELECT id, folder_name, folder_id, pet_id, media_type, mime_type,
+              status, image_generate_status, drive_path, file_size,
+              created_at, updated_at
+       FROM drive_media_assets
+       WHERE pet_media_collection_id = ?
+       ORDER BY id ASC`,
+      [col.id]
+    );
+    const [images] = await this.#pool.query(
+      `SELECT id, source_drive_media_asset_id, source_file_id,
+              generated_drive_file_id, generated_file_name, drive_path,
+              mime_type, status, variation_index, created_at
+       FROM generated_images
+       WHERE pet_id = ?
+       ORDER BY id ASC`,
+      [col.pet_id]
+    );
+    const [videos] = await this.#pool.query(
+      `SELECT id, source_drive_media_asset_id, source_file_id,
+              source_drive_path, generated_drive_file_id,
+              generated_file_name, drive_path, mime_type, file_size,
+              status, created_at
+       FROM generated_videos
+       WHERE pet_id = ?
+       ORDER BY id ASC`,
+      [col.pet_id]
+    );
+
+    return {
+      id: col.id,
+      pet_id: col.pet_id,
+      status: col.status,
+      notes: col.notes,
+      created_at: col.created_at,
+      updated_at: col.updated_at,
+      drive_media_assets: assets,
+      generated_images: images,
+      generated_videos: videos,
+    };
+  }
+
   // ═══════════════════════════════════════════════════════════════════════════
   //  Pet-scoped helpers (used by media-pipeline-orchestrator)
   // ═══════════════════════════════════════════════════════════════════════════

@@ -93,18 +93,18 @@ export class VideoQueueProcessJob {
         const fileSize = outBuf.length;
         const drivePath = `/${preprocessedName}/${queueRow.folder_name}/${outputFileName}`;
 
-        const newAsset = await this.#dbService.upsertMediaAsset({
-          folder_name: queueRow.folder_name,
-          folder_id: petFolder.id,
-          pet_id: queueRow.pet_id,
-          file_id: uploaded.id,
-          file_name: outputFileName,
-          media_type: "video",
-          mime_type: mimeType,
-          drive_path: drivePath,
-          file_size: fileSize,
-          status: VIDEO_STATUSES.PREPROCESSING_COMPLETED,
-        });
+        // const newAsset = await this.#dbService.upsertMediaAsset({
+        //   folder_name: queueRow.folder_name,
+        //   folder_id: petFolder.id,
+        //   pet_id: queueRow.pet_id,
+        //   file_id: uploaded.id,
+        //   file_name: outputFileName,
+        //   media_type: "video",
+        //   mime_type: mimeType,
+        //   drive_path: drivePath,
+        //   file_size: fileSize,
+        //   status: VIDEO_STATUSES.PREPROCESSING_COMPLETED,
+        // });
 
         await this.#dbService.updateAssetStatusById(
           queueRow.drive_media_asset_id,

@@ -27,6 +27,8 @@ All endpoints return JSON. Errors always follow the format:
 | POST | `/api/pet/process` | Full folder routing pipeline (main endpoint) |
 | POST | `/api/pet/verify/:petId` | Verify a single pet ID in Petpos |
 | POST | `/api/pet/intake` | ~~Deprecated~~ — alias for `/process` |
+| GET | `/api/pet/collections` | All completed pet media collections with nested assets & generated media |
+| GET | `/api/pet/collections/:petId` | Single pet media collection by pet ID with nested details |
 
 ---
 
@@ -597,6 +599,173 @@ Response includes an additional `deprecated` flag:
   "deprecated": true,
   "useInstead": "POST /api/pet/process",
   "..."
+}
+```
+
+---
+
+## Pet — Media Collections
+
+### GET /api/pet/collections
+
+Returns all `pet_media_collection` rows where `status = 'media_processing_completed'`. Each collection includes its linked `drive_media_assets`, `generated_images`, and `generated_videos`.
+
+```bash
+curl http://localhost:6000/api/pet/collections
+```
+
+**Response `200`:**
+
+```json
+{
+  "success": true,
+  "count": 2,
+  "collections": [
+    {
+      "id": 1,
+      "pet_id": "6655-HG",
+      "status": "media_processing_completed",
+      "notes": "Intake from folder \"F1 CAVAPOO 6655-HG\"",
+      "created_at": "2026-03-25T10:00:00.000Z",
+      "updated_at": "2026-03-25T12:30:00.000Z",
+      "drive_media_assets": [
+        {
+          "id": 10,
+          "folder_name": "F1 CAVAPOO 6655-HG",
+          "folder_id": "1AbCdEfGh",
+          "pet_id": "6655-HG",
+          "media_type": "image",
+          "mime_type": "image/jpeg",
+          "status": "quality-check-completed",
+          "image_generate_status": "completed",
+          "drive_path": "/incoming/F1 CAVAPOO 6655-HG/front.jpg",
+          "file_size": 204800,
+          "created_at": "2026-03-25T10:01:00.000Z",
+          "updated_at": "2026-03-25T11:00:00.000Z"
+        }
+      ],
+      "generated_images": [
+        {
+          "id": 5,
+          "source_drive_media_asset_id": 10,
+          "source_file_id": "1XyZaBcDeFg",
+          "generated_drive_file_id": "1GenAbCdEfG",
+          "generated_file_name": "6655-HG_src10_v1_1711360000000.jpg",
+          "drive_path": "generated-images/6655-HG_src10_v1_1711360000000.jpg",
+          "mime_type": "image/jpeg",
+          "status": "completed",
+          "variation_index": 1,
+          "created_at": "2026-03-25T12:00:00.000Z"
+        }
+      ],
+      "generated_videos": [
+        {
+          "id": 3,
+          "source_drive_media_asset_id": 11,
+          "source_file_id": "1VidAbCdEfG",
+          "source_drive_path": "/incoming/F1 CAVAPOO 6655-HG/clip.mp4",
+          "generated_drive_file_id": "1MutAbCdEfG",
+          "generated_file_name": "clip_muted.mp4",
+          "drive_path": "/Videos-muted/F1 CAVAPOO 6655-HG/clip_muted.mp4",
+          "mime_type": "video/mp4",
+          "file_size": 5242880,
+          "status": "completed",
+          "created_at": "2026-03-25T11:30:00.000Z"
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "pet_id": "6957-HG",
+      "status": "media_processing_completed",
+      "notes": null,
+      "created_at": "2026-03-26T08:00:00.000Z",
+      "updated_at": "2026-03-26T09:00:00.000Z",
+      "drive_media_assets": [],
+      "generated_images": [],
+      "generated_videos": []
+    }
+  ]
+}
+```
+
+---
+
+### GET /api/pet/collections/:petId
+
+Returns the most recent `pet_media_collection` for the given `petId`, with nested `drive_media_assets`, `generated_images`, and `generated_videos`.
+
+```bash
+curl http://localhost:6000/api/pet/collections/6655-HG
+```
+
+**Response `200`:**
+
+```json
+{
+  "success": true,
+  "collection": {
+    "id": 1,
+    "pet_id": "6655-HG",
+    "status": "media_processing_completed",
+    "notes": "Intake from folder \"F1 CAVAPOO 6655-HG\"",
+    "created_at": "2026-03-25T10:00:00.000Z",
+    "updated_at": "2026-03-25T12:30:00.000Z",
+    "drive_media_assets": [
+      {
+        "id": 10,
+        "folder_name": "F1 CAVAPOO 6655-HG",
+        "folder_id": "1AbCdEfGh",
+        "pet_id": "6655-HG",
+        "media_type": "image",
+        "mime_type": "image/jpeg",
+        "status": "quality-check-completed",
+        "image_generate_status": "completed",
+        "drive_path": "/incoming/F1 CAVAPOO 6655-HG/front.jpg",
+        "file_size": 204800,
+        "created_at": "2026-03-25T10:01:00.000Z",
+        "updated_at": "2026-03-25T11:00:00.000Z"
+      }
+    ],
+    "generated_images": [
+      {
+        "id": 5,
+        "source_drive_media_asset_id": 10,
+        "source_file_id": "1XyZaBcDeFg",
+        "generated_drive_file_id": "1GenAbCdEfG",
+        "generated_file_name": "6655-HG_src10_v1_1711360000000.jpg",
+        "drive_path": "generated-images/6655-HG_src10_v1_1711360000000.jpg",
+        "mime_type": "image/jpeg",
+        "status": "completed",
+        "variation_index": 1,
+        "created_at": "2026-03-25T12:00:00.000Z"
+      }
+    ],
+    "generated_videos": [
+      {
+        "id": 3,
+        "source_drive_media_asset_id": 11,
+        "source_file_id": "1VidAbCdEfG",
+        "source_drive_path": "/incoming/F1 CAVAPOO 6655-HG/clip.mp4",
+        "generated_drive_file_id": "1MutAbCdEfG",
+        "generated_file_name": "clip_muted.mp4",
+        "drive_path": "/Videos-muted/F1 CAVAPOO 6655-HG/clip_muted.mp4",
+        "mime_type": "video/mp4",
+        "file_size": 5242880,
+        "status": "completed",
+        "created_at": "2026-03-25T11:30:00.000Z"
+      }
+    ]
+  }
+}
+```
+
+**Response `404` (no collection for this pet):**
+
+```json
+{
+  "success": false,
+  "error": "No collection found for pet_id \"99999-ZZ\""
 }
 ```
 
