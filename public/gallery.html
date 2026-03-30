@@ -1,0 +1,326 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Pet media — collections</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,400;0,9..40,600;1,9..40,400&family=Fraunces:opsz,wght@9..144,600&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --bg: #0f1419;
+      --surface: #1a222d;
+      --border: #2d3a4a;
+      --text: #e8eef4;
+      --muted: #8b9cb3;
+      --accent: #5eb8e8;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: "DM Sans", system-ui, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      min-height: 100vh;
+      line-height: 1.5;
+    }
+    header {
+      padding: 1.25rem 1.5rem;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 1rem;
+    }
+    h1 {
+      margin: 0;
+      font-family: Fraunces, Georgia, serif;
+      font-size: 1.35rem;
+      font-weight: 600;
+    }
+    .toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.5rem;
+      align-items: center;
+    }
+    label { color: var(--muted); font-size: 0.85rem; }
+    input[type="text"] {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      color: var(--text);
+      padding: 0.45rem 0.65rem;
+      border-radius: 6px;
+      width: 10rem;
+      font: inherit;
+    }
+    button {
+      font: inherit;
+      cursor: pointer;
+      background: var(--accent);
+      color: #0a0e12;
+      border: none;
+      padding: 0.45rem 0.9rem;
+      border-radius: 6px;
+      font-weight: 600;
+    }
+    button.secondary {
+      background: var(--surface);
+      color: var(--text);
+      border: 1px solid var(--border);
+    }
+    main { padding: 1.25rem 1.5rem 3rem; }
+    .status { color: var(--muted); margin-bottom: 1rem; font-size: 0.9rem; }
+    .status.error { color: #f0a0a0; }
+    section.collection {
+      margin-bottom: 2.5rem;
+    }
+    section.collection h2 {
+      font-family: Fraunces, Georgia, serif;
+      font-size: 1.1rem;
+      margin: 0 0 0.75rem;
+      color: var(--accent);
+    }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+      gap: 0.65rem;
+    }
+    .tile {
+      position: relative;
+      aspect-ratio: 1;
+      border-radius: 8px;
+      overflow: hidden;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      cursor: zoom-in;
+    }
+    .tile img, .tile video {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      display: block;
+    }
+    .tile .cap {
+      position: absolute;
+      bottom: 0;
+      left: 0;
+      right: 0;
+      padding: 0.25rem 0.4rem;
+      font-size: 0.65rem;
+      background: linear-gradient(transparent, rgba(0,0,0,0.75));
+      color: #fff;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .backdrop {
+      display: none;
+      position: fixed;
+      inset: 0;
+      z-index: 100;
+      background: rgba(0,0,0,0.88);
+      padding: 1.5rem;
+      align-items: center;
+      justify-content: center;
+      cursor: zoom-out;
+    }
+    .backdrop.open { display: flex; }
+    .backdrop img, .backdrop video {
+      max-width: 100%;
+      max-height: 92vh;
+      object-fit: contain;
+      border-radius: 4px;
+      cursor: default;
+      box-shadow: 0 8px 48px rgba(0,0,0,0.6);
+    }
+    .backdrop .close-hint {
+      position: fixed;
+      top: 1rem;
+      right: 1rem;
+      color: var(--muted);
+      font-size: 0.85rem;
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Pet media collections</h1>
+    <div class="toolbar">
+      <button type="button" id="btnLoad">Load completed collections</button>
+      <label>Pet ID <input type="text" id="petId" placeholder="e.g. 6655-HG" /></label>
+      <button type="button" class="secondary" id="btnLoadPet">Load one pet</button>
+    </div>
+  </header>
+  <main>
+    <p class="status" id="status">Load data to show thumbnails. Images use <code>/api/drive/files/:id/content</code> (not JSON metadata).</p>
+    <div id="root"></div>
+  </main>
+  <div class="backdrop" id="lightbox" aria-hidden="true">
+    <span class="close-hint">Click outside or Esc to close</span>
+    <img id="lightboxImg" alt="" style="display:none" />
+    <video id="lightboxVid" controls style="display:none"></video>
+  </div>
+  <script>
+    const API = "";
+    function contentUrl(fileId, thumb) {
+      if (!fileId) return "";
+      const q = thumb ? "?thumb=1" : "";
+      return `${API}/api/drive/files/${encodeURIComponent(fileId)}/content${q}`;
+    }
+
+    const statusEl = document.getElementById("status");
+    const root = document.getElementById("root");
+    const lightbox = document.getElementById("lightbox");
+    const lightboxImg = document.getElementById("lightboxImg");
+    const lightboxVid = document.getElementById("lightboxVid");
+
+    function setStatus(msg, isError) {
+      statusEl.textContent = msg;
+      statusEl.classList.toggle("error", !!isError);
+    }
+
+    function openLightbox(url, mimeHint) {
+      const isVid = mimeHint && String(mimeHint).startsWith("video/");
+      lightboxImg.style.display = "none";
+      lightboxVid.style.display = "none";
+      lightboxVid.pause();
+      lightboxVid.removeAttribute("src");
+      lightboxVid.load();
+      if (isVid) {
+        lightboxVid.style.display = "block";
+        lightboxVid.src = url;
+      } else {
+        lightboxImg.style.display = "block";
+        lightboxImg.src = url;
+        lightboxImg.alt = "Preview";
+      }
+      lightbox.classList.add("open");
+      lightbox.setAttribute("aria-hidden", "false");
+    }
+
+    function closeLightbox() {
+      lightbox.classList.remove("open");
+      lightbox.setAttribute("aria-hidden", "true");
+      lightboxImg.removeAttribute("src");
+      lightboxVid.pause();
+      lightboxVid.removeAttribute("src");
+      lightboxVid.load();
+    }
+
+    lightbox.addEventListener("click", (e) => {
+      if (e.target === lightbox) closeLightbox();
+    });
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") closeLightbox();
+    });
+
+    function tileHtml(fileId, label, fullUrl, mimeType) {
+      const thumb = contentUrl(fileId, true);
+      const full = fullUrl || contentUrl(fileId, false);
+      const safeLabel = (label || fileId || "").replace(/"/g, "&quot;");
+      const mimeAttr = mimeType ? ` data-mime="${mimeType.replace(/"/g, "&quot;")}"` : "";
+      return `<div class="tile" role="button" tabindex="0" data-full="${full.replace(/"/g, "&quot;")}"${mimeAttr}>
+        <img src="${thumb}" alt="" loading="lazy" onerror="this.style.opacity=0.35;this.alt='failed';" />
+        <span class="cap">${safeLabel}</span>
+      </div>`;
+    }
+
+    function wireTiles(scope) {
+      scope.querySelectorAll(".tile").forEach((el) => {
+        const go = () => {
+          const url = el.getAttribute("data-full");
+          const mime = el.getAttribute("data-mime") || "";
+          openLightbox(url, mime);
+        };
+        el.addEventListener("click", go);
+        el.addEventListener("keydown", (e) => {
+          if (e.key === "Enter" || e.key === " ") {
+            e.preventDefault();
+            go();
+          }
+        });
+      });
+    }
+
+    function renderCollection(col) {
+      const parts = [];
+      const pet = col.pet_id || "?";
+      parts.push(`<section class="collection"><h2>${pet} — collection #${col.id}</h2>`);
+
+      const imgs = [];
+      (col.drive_media_assets || []).forEach((a) => {
+        if (a.media_type === "image" && a.file_id) {
+          imgs.push(tileHtml(a.file_id, a.file_name || `asset ${a.id}`, null, a.mime_type));
+        }
+      });
+      (col.generated_images || []).forEach((g) => {
+        if (g.generated_drive_file_id) {
+          imgs.push(tileHtml(g.generated_drive_file_id, g.generated_file_name || `gen ${g.id}`, null, g.mime_type));
+        }
+      });
+      (col.generated_videos || []).forEach((v) => {
+        if (v.generated_drive_file_id) {
+          const mt = v.mime_type && String(v.mime_type).startsWith("video/") ? v.mime_type : "video/mp4";
+          imgs.push(tileHtml(v.generated_drive_file_id, v.generated_file_name || `video ${v.id}`, null, mt));
+        }
+      });
+
+      if (imgs.length === 0) {
+        parts.push("<p class=\"status\">No file IDs to show for this collection.</p>");
+      } else {
+        parts.push(`<div class="grid">${imgs.join("")}</div>`);
+      }
+      parts.push("</section>");
+      return parts.join("");
+    }
+
+    async function loadCollections() {
+      setStatus("Loading…");
+      root.innerHTML = "";
+      try {
+        const r = await fetch(`${API}/api/pet/collections`);
+        const data = await r.json();
+        if (!data.success) throw new Error(data.error || r.statusText);
+        if (!data.collections || data.collections.length === 0) {
+          setStatus("No collections returned. Need pet_media_collection.status = media_processing_completed. Try “Load one pet” with a pet ID.");
+          return;
+        }
+        root.innerHTML = data.collections.map(renderCollection).join("");
+        wireTiles(root);
+        setStatus(`Loaded ${data.collections.length} collection(s). Thumbnails use ?thumb=1; click for full file.`);
+      } catch (e) {
+        setStatus(e.message || String(e), true);
+      }
+    }
+
+    async function loadPet() {
+      const petId = document.getElementById("petId").value.trim();
+      if (!petId) {
+        setStatus("Enter a pet ID.", true);
+        return;
+      }
+      setStatus("Loading…");
+      root.innerHTML = "";
+      try {
+        const r = await fetch(`${API}/api/pet/collections/${encodeURIComponent(petId)}`);
+        const data = await r.json();
+        if (!data.success) throw new Error(data.error || r.statusText);
+        if (!data.collection) {
+          setStatus("No collection for that pet.", true);
+          return;
+        }
+        root.innerHTML = renderCollection(data.collection);
+        wireTiles(root);
+        setStatus(`Loaded collection for ${petId}.`);
+      } catch (e) {
+        setStatus(e.message || String(e), true);
+      }
+    }
+
+    document.getElementById("btnLoad").addEventListener("click", loadCollections);
+    document.getElementById("btnLoadPet").addEventListener("click", loadPet);
+  </script>
+</body>
+</html>

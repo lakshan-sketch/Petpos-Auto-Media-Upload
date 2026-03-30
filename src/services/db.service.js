@@ -533,8 +533,6 @@ export class DbService {
   async insertGeneratedImage(data) {
     const {
       pet_id,
-      source_drive_media_asset_id,
-      source_file_id,
       generated_drive_file_id,
       generated_file_name,
       drive_path,
@@ -542,17 +540,25 @@ export class DbService {
       status,
       error_message,
       variation_index,
+      pet_media_collection_id = null,
+      source_assets_json = null,
     } = data;
+
+    const srcJson =
+      source_assets_json != null
+        ? typeof source_assets_json === "string"
+          ? source_assets_json
+          : JSON.stringify(source_assets_json)
+        : null;
 
     const [res] = await this.#pool.query(
       `INSERT INTO generated_images
-        (pet_id, source_drive_media_asset_id, source_file_id, generated_drive_file_id,
-         generated_file_name, drive_path, mime_type, status, error_message, variation_index)
+        (pet_id, generated_drive_file_id,
+         generated_file_name, drive_path, mime_type, status, error_message, variation_index,
+         pet_media_collection_id, source_assets_json)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         pet_id ?? null,
-        source_drive_media_asset_id,
-        source_file_id,
         generated_drive_file_id ?? null,
         generated_file_name,
         drive_path ?? null,
@@ -560,6 +566,8 @@ export class DbService {
         status,
         error_message ?? null,
         variation_index ?? null,
+        pet_media_collection_id,
+        srcJson,
       ]
     );
     const id = res.insertId;
@@ -577,8 +585,8 @@ export class DbService {
   async insertGeneratedVideo(data) {
     const {
       pet_id,
-      source_drive_media_asset_id,
-      source_file_id,
+      source_drive_media_asset_id = null,
+      source_file_id = null,
       source_drive_path,
       generated_drive_file_id,
       generated_drive_media_asset_id,
@@ -588,14 +596,24 @@ export class DbService {
       file_size,
       status,
       error_message,
+      pet_media_collection_id = null,
+      source_assets_json = null,
     } = data;
+
+    const srcJson =
+      source_assets_json != null
+        ? typeof source_assets_json === "string"
+          ? source_assets_json
+          : JSON.stringify(source_assets_json)
+        : null;
 
     const [res] = await this.#pool.query(
       `INSERT INTO generated_videos
         (pet_id, source_drive_media_asset_id, source_file_id, source_drive_path,
          generated_drive_file_id, generated_drive_media_asset_id, generated_file_name,
-         drive_path, mime_type, file_size, status, error_message)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         drive_path, mime_type, file_size, status, error_message,
+         pet_media_collection_id, source_assets_json)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         pet_id ?? null,
         source_drive_media_asset_id,
@@ -609,6 +627,8 @@ export class DbService {
         file_size != null ? Number(file_size) : null,
         status,
         error_message ?? null,
+        pet_media_collection_id,
+        srcJson,
       ]
     );
     const id = res.insertId;
@@ -678,6 +698,105 @@ export class DbService {
   }
 
   /**
+   * Look up the pet_media_collection_id for a given drive_media_assets row.
+   */
+  async getCollectionIdForAsset(driveMediaAssetId) {
+    const [rows] = await this.#pool.query(
+      `SELECT pet_media_collection_id FROM drive_media_assets WHERE id = ? LIMIT 1`,
+      [driveMediaAssetId]
+    );
+    return rows[0]?.pet_media_collection_id ?? null;
+  }
+
+  async updateCollectionVideoProcessStatus(collectionId, status) {
+    if (!collectionId) return;
+    await this.#pool.query(
+      `UPDATE pet_media_collection
+       SET video_process_status = ?, updated_at = CURRENT_TIMESTAMP
+       WHERE id = ?`,
+      [status, collectionId]
+    );
+  }
+
+  async updateCollectionImageProcessStatus(collectionId, status) {
+    if (!collectionId) return;
+    await this.#pool.query(
+      `UPDATE pet_media_collection
+       SET image_process_status = ?, updated_at = CURRENT_TIMESTAMP
+       WHERE id = ?`,
+      [status, collectionId]
+    );
+  }
+
+  async updateCollectionImageGenerationStatus(collectionId, status) {
+    if (!collectionId) return;
+    await this.#pool.query(
+      `UPDATE pet_media_collection
+       SET image_generation_status = ?, updated_at = CURRENT_TIMESTAMP
+       WHERE id = ?`,
+      [status, collectionId]
+    );
+  }
+
+  /**
+   * Resolves the aggregate video_process_status for a collection after a single video finishes.
+   * Returns 'completed' | 'failed' | 'queued' (still in progress).
+   */
+  async resolveCollectionVideoStatus(collectionId) {
+    if (!collectionId) return null;
+    const [rows] = await this.#pool.query(
+      `SELECT
+         SUM(media_type = 'video' AND status NOT IN ('preprocessing-completed','preprocessing-failed')) AS remaining,
+         SUM(media_type = 'video' AND status = 'preprocessing-failed') AS failed
+       FROM drive_media_assets
+       WHERE pet_media_collection_id = ?`,
+      [collectionId]
+    );
+    const r = rows[0];
+    if (Number(r?.remaining) === 0) {
+      const st = Number(r?.failed) > 0 ? "failed" : "completed";
+      await this.updateCollectionVideoProcessStatus(collectionId, st);
+      return st;
+    }
+    return "queued";
+  }
+
+  /**
+   * Resolves the aggregate image_process_status for a collection after an image quality check finishes.
+   */
+  async resolveCollectionImageProcessStatus(collectionId) {
+    if (!collectionId) return null;
+    const [rows] = await this.#pool.query(
+      `SELECT
+         SUM(media_type = 'image' AND status NOT IN ('quality-check-completed','quality-check-failed')) AS remaining,
+         SUM(media_type = 'image' AND status = 'quality-check-failed') AS failed
+       FROM drive_media_assets
+       WHERE pet_media_collection_id = ?`,
+      [collectionId]
+    );
+    const r = rows[0];
+    if (Number(r?.remaining) === 0) {
+      const st = Number(r?.failed) > 0 ? "failed" : "completed";
+      await this.updateCollectionImageProcessStatus(collectionId, st);
+      return st;
+    }
+    return "queued";
+  }
+
+  /**
+   * Find the pet_media_collection for a pet that is eligible for image generation.
+   */
+  async getCollectionForPetImageGeneration(petId) {
+    const [rows] = await this.#pool.query(
+      `SELECT * FROM pet_media_collection
+       WHERE pet_id = ? AND image_generation_status = 'pending'
+       ORDER BY created_at DESC LIMIT 1`,
+      [petId]
+    );
+    return rows[0] ?? null;
+  }
+
+  /**
    * All drive_media_assets belonging to a given collection.
    */
   async getAssetsByCollectionId(collectionId) {
@@ -697,7 +816,8 @@ export class DbService {
   async getCompletedCollectionsWithDetails() {
     const [collections] = await this.#pool.query(
       `SELECT * FROM pet_media_collection
-       WHERE status = 'media_processing_completed'
+       WHERE video_process_status = 'completed' 
+       AND image_generation_status = 'completed'
        ORDER BY created_at DESC`
     );
 
@@ -705,7 +825,7 @@ export class DbService {
     for (const col of collections) {
       const [assets] = await this.#pool.query(
         `SELECT id, folder_name, folder_id, pet_id, media_type, mime_type,
-                status, image_generate_status, drive_path, file_size,
+                status, image_generate_status, drive_path, file_size, file_id,
                 created_at, updated_at
          FROM drive_media_assets
          WHERE pet_media_collection_id = ?
@@ -713,29 +833,32 @@ export class DbService {
         [col.id]
       );
       const [images] = await this.#pool.query(
-        `SELECT id, source_drive_media_asset_id, source_file_id,
-                generated_drive_file_id, generated_file_name, drive_path,
-                mime_type, status, variation_index, created_at
+        `SELECT id, generated_drive_file_id, generated_file_name, drive_path,
+                mime_type, status, variation_index, source_assets_json,
+                pet_media_collection_id, created_at
          FROM generated_images
-         WHERE pet_id = ?
+         WHERE pet_media_collection_id = ?
          ORDER BY id ASC`,
-        [col.pet_id]
+        [col.id]
       );
       const [videos] = await this.#pool.query(
         `SELECT id, source_drive_media_asset_id, source_file_id,
                 source_drive_path, generated_drive_file_id,
                 generated_file_name, drive_path, mime_type, file_size,
-                status, created_at
+                status, source_assets_json, pet_media_collection_id, created_at
          FROM generated_videos
-         WHERE pet_id = ?
+         WHERE pet_media_collection_id = ?
          ORDER BY id ASC`,
-        [col.pet_id]
+        [col.id]
       );
 
       results.push({
         id: col.id,
         pet_id: col.pet_id,
         status: col.status,
+        video_process_status: col.video_process_status,
+        image_process_status: col.image_process_status,
+        image_generation_status: col.image_generation_status,
         notes: col.notes,
         created_at: col.created_at,
         updated_at: col.updated_at,
@@ -763,7 +886,7 @@ export class DbService {
 
     const [assets] = await this.#pool.query(
       `SELECT id, folder_name, folder_id, pet_id, media_type, mime_type,
-              status, image_generate_status, drive_path, file_size,
+              status, image_generate_status, drive_path, file_size, file_id,
               created_at, updated_at
        FROM drive_media_assets
        WHERE pet_media_collection_id = ?
@@ -771,29 +894,32 @@ export class DbService {
       [col.id]
     );
     const [images] = await this.#pool.query(
-      `SELECT id, source_drive_media_asset_id, source_file_id,
-              generated_drive_file_id, generated_file_name, drive_path,
-              mime_type, status, variation_index, created_at
+      `SELECT id, generated_drive_file_id, generated_file_name, drive_path,
+              mime_type, status, variation_index, source_assets_json,
+              pet_media_collection_id, created_at
        FROM generated_images
-       WHERE pet_id = ?
+       WHERE pet_media_collection_id = ?
        ORDER BY id ASC`,
-      [col.pet_id]
+      [col.id]
     );
     const [videos] = await this.#pool.query(
       `SELECT id, source_drive_media_asset_id, source_file_id,
               source_drive_path, generated_drive_file_id,
               generated_file_name, drive_path, mime_type, file_size,
-              status, created_at
+              status, source_assets_json, pet_media_collection_id, created_at
        FROM generated_videos
-       WHERE pet_id = ?
+       WHERE pet_media_collection_id = ?
        ORDER BY id ASC`,
-      [col.pet_id]
+      [col.id]
     );
 
     return {
       id: col.id,
       pet_id: col.pet_id,
       status: col.status,
+      video_process_status: col.video_process_status,
+      image_process_status: col.image_process_status,
+      image_generation_status: col.image_generation_status,
       notes: col.notes,
       created_at: col.created_at,
       updated_at: col.updated_at,

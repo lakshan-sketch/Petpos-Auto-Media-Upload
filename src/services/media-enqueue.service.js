@@ -46,12 +46,24 @@ export class MediaEnqueueService {
         let result;
         if (row.media_type === "image") {
           result = await this.#dbService.tryMovePendingToImageQueue(row, nextStatus);
-          if (result.ok) summary.imagesQueued += 1;
-          else if (result.reason === "not_pending") summary.skippedNotPending += 1;
+          if (result.ok) {
+            summary.imagesQueued += 1;
+            if (row.pet_media_collection_id) {
+              await this.#dbService.updateCollectionImageProcessStatus(row.pet_media_collection_id, "queued");
+            }
+          } else if (result.reason === "not_pending") {
+            summary.skippedNotPending += 1;
+          }
         } else if (row.media_type === "video") {
           result = await this.#dbService.tryMovePendingToVideoQueue(row, nextStatus);
-          if (result.ok) summary.videosQueued += 1;
-          else if (result.reason === "not_pending") summary.skippedNotPending += 1;
+          if (result.ok) {
+            summary.videosQueued += 1;
+            if (row.pet_media_collection_id) {
+              await this.#dbService.updateCollectionVideoProcessStatus(row.pet_media_collection_id, "queued");
+            }
+          } else if (result.reason === "not_pending") {
+            summary.skippedNotPending += 1;
+          }
         }
       } catch (err) {
         summary.errors += 1;

@@ -112,29 +112,45 @@ export class VideoQueueProcessJob {
         );
         await this.#dbService.completeVideoQueueRow(queueRow.id);
 
+        const collectionId = await this.#dbService.getCollectionIdForAsset(queueRow.drive_media_asset_id);
+
         entry.outcome = "completed";
         entry.newFileId = uploaded.id;
-        entry.newAssetId = newAsset?.id ?? null;
+        entry.newAssetId = null;
         processed += 1;
 
         try {
+          const sourceInfo = {
+            drive_media_asset_id: queueRow.drive_media_asset_id,
+            file_id: queueRow.file_id,
+            file_name: queueRow.file_name,
+          };
           await this.#dbService.insertGeneratedVideo({
             pet_id: queueRow.pet_id,
             source_drive_media_asset_id: queueRow.drive_media_asset_id,
             source_file_id: queueRow.file_id,
             source_drive_path: queueRow.drive_path ?? null,
             generated_drive_file_id: uploaded.id,
-            generated_drive_media_asset_id: newAsset?.id ?? null,
             generated_file_name: outputFileName,
             drive_path: drivePath,
             mime_type: mimeType,
             file_size: fileSize,
             status: GENERATED_VIDEO_STATUS.COMPLETED,
+            pet_media_collection_id: collectionId,
+            source_assets_json: [sourceInfo],
           });
         } catch (persistErr) {
           this.#logger.error(`generated_videos insert failed queue=${queueRow.id}`, {
             message: persistErr.message,
           });
+        }
+
+        if (collectionId) {
+          try {
+            await this.#dbService.resolveCollectionVideoStatus(collectionId);
+          } catch (e) {
+            this.#logger.error(`resolveCollectionVideoStatus failed collection=${collectionId}`, { message: e.message });
+          }
         }
       } catch (err) {
         this.#logger.error(`Video queue item failed id=${queueRow.id}`, {
@@ -149,6 +165,11 @@ export class VideoQueueProcessJob {
         } catch (e2) {
           this.#logger.error("Cleanup after failure also failed", { message: e2.message });
         }
+        let failCollectionId;
+        try {
+          failCollectionId = await this.#dbService.getCollectionIdForAsset(queueRow.drive_media_asset_id);
+        } catch { /* ignore */ }
+
         try {
           await this.#dbService.insertGeneratedVideo({
             pet_id: queueRow.pet_id,
@@ -158,12 +179,27 @@ export class VideoQueueProcessJob {
             generated_file_name: `(failed)-${queueRow.file_name}`,
             status: GENERATED_VIDEO_STATUS.FAILED,
             error_message: err.message || String(err),
+            pet_media_collection_id: failCollectionId ?? null,
+            source_assets_json: [{
+              drive_media_asset_id: queueRow.drive_media_asset_id,
+              file_id: queueRow.file_id,
+              file_name: queueRow.file_name,
+            }],
           });
         } catch (persistErr) {
           this.#logger.error(`generated_videos failed-row insert error queue=${queueRow.id}`, {
             message: persistErr.message,
           });
         }
+
+        if (failCollectionId) {
+          try {
+            await this.#dbService.resolveCollectionVideoStatus(failCollectionId);
+          } catch (e) {
+            this.#logger.error(`resolveCollectionVideoStatus failed collection=${failCollectionId}`, { message: e.message });
+          }
+        }
+
         entry.outcome = "failed";
         entry.error = err.message;
       } finally {

@@ -141,6 +141,33 @@ export class DriveService {
     return Buffer.from(response.data);
   }
 
+  /**
+   * Returns a readable stream from Google Drive for the given fileId.
+   * Supports optional Range header for partial content (video seeking).
+   * @param {string} fileId
+   * @param {{ rangeStart?: number, rangeEnd?: number }} opts
+   * @returns {Promise<import("stream").Readable>}
+   */
+  async getFileStream(fileId, { rangeStart, rangeEnd } = {}) {
+    const drive = await this.#getDriveClient();
+
+    const headers = {};
+    if (rangeStart != null) {
+      console.log('=====rangeStart=========', rangeStart);
+      console.log('=====rangeEnd=========', rangeEnd);
+      headers.Range = `bytes=${rangeStart}-${rangeEnd}`;
+    }
+
+    this.#logger.info(`Streaming file: ${fileId}`, { rangeStart, rangeEnd });
+
+    const response = await drive.files.get(
+      { fileId, alt: "media", ...SD_FILE },
+      { responseType: "stream", headers }
+    );
+
+    return response.data;
+  }
+
   async getFileMetadata(fileId) {
     const drive = await this.#getDriveClient();
 
@@ -253,5 +280,51 @@ export class DriveService {
     const data = response.data;
     this.#logger.info(`Uploaded "${data.name}" (id: ${data.id})`);
     return data;
+  }
+
+  /**
+   * Binary body + MIME for streaming to clients (e.g. <img src="/api/drive/files/:id/content">).
+   * @param {string} fileId
+   * @param {{ thumbnail?: boolean }} opts — if true, uses Drive thumbnailLink when available (lighter for grids)
+   * @returns {Promise<{ buffer: Buffer, mimeType: string }>}
+   */
+  async getFileBinary(fileId, { thumbnail = false } = {}) {
+    const drive = await this.#getDriveClient();
+
+    if (thumbnail) {
+      const { data } = await drive.files.get({
+        fileId,
+        fields: "mimeType, thumbnailLink",
+        ...SD_FILE,
+      });
+      if (data.thumbnailLink) {
+        try {
+          const auth = await this.#authService.getDriveAuth();
+          const client = await auth.getClient();
+          const { token } = await client.getAccessToken();
+          if (token) {
+            const joiner = data.thumbnailLink.includes("?") ? "&" : "?";
+            const url = `${data.thumbnailLink}${joiner}access_token=${encodeURIComponent(token)}`;
+            const r = await fetch(url, { redirect: "follow" });
+            if (r.ok) {
+              const buffer = Buffer.from(await r.arrayBuffer());
+              const mimeType = r.headers.get("content-type") || "image/jpeg";
+              return { buffer, mimeType };
+            }
+          }
+        } catch (err) {
+          this.#logger.warn(`Thumbnail fetch failed for ${fileId}, falling back to full file`, {
+            message: err.message,
+          });
+        }
+      }
+    }
+
+    const meta = await this.getFileMetadata(fileId);
+    const buffer = await this.downloadFile(fileId);
+    return {
+      buffer,
+      mimeType: meta.mimeType || "application/octet-stream",
+    };
   }
 }

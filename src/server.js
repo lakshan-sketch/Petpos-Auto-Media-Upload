@@ -1,10 +1,14 @@
 import express from "express";
+import { fileURLToPath } from "url";
+import { dirname, join } from "path";
 import { createDriveRouter } from "./routes/drive.routes.js";
 import { createPetRouter } from "./routes/pet.routes.js";
 import { createMediaRouter } from "./routes/media.routes.js";
 import { createLogger } from "./utils/logger.js";
 
 const logger = createLogger("Server");
+const __dirname = dirname(fileURLToPath(import.meta.url));
+const publicDir = join(__dirname, "..", "public");
 
 export function createServer({
   driveService,
@@ -38,6 +42,8 @@ export function createServer({
     logger.info("GET /api/health — health check requested");
     res.json({ status: "ok", timestamp: new Date().toISOString() });
   });
+
+  app.use(express.static(publicDir));
 
   app.use("/api/drive", createDriveRouter({ driveSyncJob, driveService, scheduler }));
   app.use("/api/pet", createPetRouter({ petIntakeJob, petposService, cognitoService, dbService }));
@@ -77,6 +83,8 @@ export function createServer({
           logger.info("  GET  /api/drive/files");
           logger.info("  GET  /api/drive/files/images");
           logger.info("  GET  /api/drive/files/:fileId");
+          logger.info("  GET  /api/drive/files/:fileId/content  (binary; ?thumb=1)");
+          logger.info("  GET  /gallery.html  (pet collections image browser)");
           logger.info("  GET  /api/drive/folders");
           logger.info("  GET  /api/drive/tree");
           logger.info("  GET  /api/drive/pet-ids");

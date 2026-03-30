@@ -140,8 +140,6 @@ export async function runMigrations(pool) {
     CREATE TABLE IF NOT EXISTS generated_images (
       id                         INT AUTO_INCREMENT PRIMARY KEY,
       pet_id                     VARCHAR(255)   NULL,
-      source_drive_media_asset_id INT           NOT NULL,
-      source_file_id             VARCHAR(512)   NOT NULL,
       generated_drive_file_id    VARCHAR(512)   NULL,
       generated_file_name        VARCHAR(512)   NOT NULL,
       drive_path                 TEXT           NULL,
@@ -151,11 +149,7 @@ export async function runMigrations(pool) {
       variation_index            INT            NULL,
       created_at                 TIMESTAMP      NOT NULL DEFAULT CURRENT_TIMESTAMP,
       updated_at                 TIMESTAMP      NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-      KEY idx_generated_images_pet (pet_id),
-      KEY idx_generated_images_source (source_drive_media_asset_id),
-      CONSTRAINT fk_generated_images_dma
-        FOREIGN KEY (source_drive_media_asset_id) REFERENCES drive_media_assets (id)
-        ON DELETE CASCADE
+      KEY idx_generated_images_pet (pet_id)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
   `);
   logger.info("Table generated_images: OK");
@@ -242,6 +236,119 @@ export async function runMigrations(pool) {
     logger.info("Column drive_media_assets.pet_media_collection_id: OK");
   } else {
     logger.info("Column drive_media_assets.pet_media_collection_id: already exists");
+  }
+
+  // ── pet_media_collection: per-pipeline status columns ─────────────────────
+  for (const col of ["video_process_status", "image_process_status", "image_generation_status"]) {
+    const [chk] = await pool.query(
+      `SELECT COUNT(*) AS c FROM INFORMATION_SCHEMA.COLUMNS
+       WHERE TABLE_SCHEMA = DATABASE()
+         AND TABLE_NAME = 'pet_media_collection'
+         AND COLUMN_NAME = ?`,
+      [col]
+    );
+    if (Number(chk[0]?.c) === 0) {
+      await pool.query(
+        `ALTER TABLE pet_media_collection ADD COLUMN \`${col}\` VARCHAR(64) NOT NULL DEFAULT 'pending'`
+      );
+      logger.info(`Column pet_media_collection.${col}: OK`);
+    } else {
+      logger.info(`Column pet_media_collection.${col}: already exists`);
+    }
+  }
+
+  // ── generated_images: drop legacy source_* (use source_assets_json); add pmc FK if missing ─
+  const [giHasSdma] = await pool.query(
+    `SELECT COUNT(*) AS c FROM INFORMATION_SCHEMA.COLUMNS
+     WHERE TABLE_SCHEMA = DATABASE()
+       AND TABLE_NAME = 'generated_images'
+       AND COLUMN_NAME = 'source_drive_media_asset_id'`
+  );
+  if (Number(giHasSdma[0]?.c) > 0) {
+    const [fkGiDma] = await pool.query(
+      `SELECT COUNT(*) AS c FROM INFORMATION_SCHEMA.TABLE_CONSTRAINTS
+       WHERE TABLE_SCHEMA = DATABASE()
+         AND TABLE_NAME = 'generated_images'
+         AND CONSTRAINT_NAME = 'fk_generated_images_dma'`
+    );
+    if (Number(fkGiDma[0]?.c) > 0) {
+      await pool.query(`ALTER TABLE generated_images DROP FOREIGN KEY fk_generated_images_dma`);
+      logger.info("Dropped fk_generated_images_dma");
+    }
+    const [idxGiSrc] = await pool.query(
+      `SELECT COUNT(*) AS c FROM INFORMATION_SCHEMA.STATISTICS
+       WHERE TABLE_SCHEMA = DATABASE()
+         AND TABLE_NAME = 'generated_images'
+         AND INDEX_NAME = 'idx_generated_images_source'`
+    );
+    if (Number(idxGiSrc[0]?.c) > 0) {
+      await pool.query(`ALTER TABLE generated_images DROP INDEX idx_generated_images_source`);
+      logger.info("Dropped idx_generated_images_source");
+    }
+    const [giHasSf] = await pool.query(
+      `SELECT COUNT(*) AS c FROM INFORMATION_SCHEMA.COLUMNS
+       WHERE TABLE_SCHEMA = DATABASE()
+         AND TABLE_NAME = 'generated_images'
+         AND COLUMN_NAME = 'source_file_id'`
+    );
+    const drops = [];
+    if (Number(giHasSf[0]?.c) > 0) drops.push("DROP COLUMN source_file_id");
+    drops.push("DROP COLUMN source_drive_media_asset_id");
+    await pool.query(`ALTER TABLE generated_images ${drops.join(", ")}`);
+    logger.info("Dropped generated_images legacy source columns");
+  }
+
+  const [giPmcCol] = await pool.query(
+    `SELECT COUNT(*) AS c FROM INFORMATION_SCHEMA.COLUMNS
+     WHERE TABLE_SCHEMA = DATABASE()
+       AND TABLE_NAME = 'generated_images'
+       AND COLUMN_NAME = 'pet_media_collection_id'`
+  );
+  if (Number(giPmcCol[0]?.c) === 0) {
+    await pool.query(
+      `ALTER TABLE generated_images
+       ADD COLUMN pet_media_collection_id INT NULL,
+       ADD COLUMN source_assets_json JSON NULL,
+       ADD KEY idx_gi_pmc (pet_media_collection_id),
+       ADD CONSTRAINT fk_gi_pmc
+         FOREIGN KEY (pet_media_collection_id) REFERENCES pet_media_collection (id)
+         ON DELETE SET NULL`
+    );
+    logger.info("Table generated_images: pet_media_collection_id + source_assets_json added");
+  } else {
+    logger.info("Table generated_images: pet_media_collection_id already exists");
+  }
+
+  // ── generated_videos: replace drive_media_assets FK with pet_media_collection FK ─
+  const [gvPmcCol] = await pool.query(
+    `SELECT COUNT(*) AS c FROM INFORMATION_SCHEMA.COLUMNS
+     WHERE TABLE_SCHEMA = DATABASE()
+       AND TABLE_NAME = 'generated_videos'
+       AND COLUMN_NAME = 'pet_media_collection_id'`
+  );
+  if (Number(gvPmcCol[0]?.c) === 0) {
+    const [fkGv] = await pool.query(
+      `SELECT COUNT(*) AS c FROM INFORMATION_SCHEMA.TABLE_CONSTRAINTS
+       WHERE TABLE_SCHEMA = DATABASE()
+         AND TABLE_NAME = 'generated_videos'
+         AND CONSTRAINT_NAME = 'fk_generated_videos_source_dma'`
+    );
+    if (Number(fkGv[0]?.c) > 0) {
+      await pool.query(`ALTER TABLE generated_videos DROP FOREIGN KEY fk_generated_videos_source_dma`);
+    }
+    await pool.query(
+      `ALTER TABLE generated_videos
+       MODIFY COLUMN source_drive_media_asset_id INT NULL,
+       ADD COLUMN pet_media_collection_id INT NULL,
+       ADD COLUMN source_assets_json JSON NULL,
+       ADD KEY idx_gv_pmc (pet_media_collection_id),
+       ADD CONSTRAINT fk_gv_pmc
+         FOREIGN KEY (pet_media_collection_id) REFERENCES pet_media_collection (id)
+         ON DELETE SET NULL`
+    );
+    logger.info("Table generated_videos: pet_media_collection_id + source_assets_json added");
+  } else {
+    logger.info("Table generated_videos: pet_media_collection_id already exists");
   }
 
   logger.info("Migrations complete.");

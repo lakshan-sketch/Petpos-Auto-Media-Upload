@@ -131,6 +131,29 @@ export function createDriveRouter({ driveSyncJob, driveService, scheduler }) {
     res.json({ success: true, jobs: jobStatus });
   });
 
+  /**
+   * GET /api/drive/files/:fileId/content
+   * Streams file bytes (use in <img src="...">). Query: thumb=1 uses Drive thumbnail when available.
+   */
+  router.get("/files/:fileId/content", async (req, res) => {
+    const { fileId } = req.params;
+    const thumb =
+      req.query.thumb === "1" || req.query.thumb === "true" || req.query.thumb === "yes";
+    logger.info(`GET /api/drive/files/${fileId}/content`, { thumb });
+    try {
+      const { buffer, mimeType } = await driveService.getFileBinary(fileId, { thumbnail: thumb });
+      res.setHeader("Content-Type", mimeType);
+      res.setHeader("Cache-Control", "private, max-age=300");
+      res.send(buffer);
+    } catch (err) {
+      logger.error(`GET /api/drive/files/${fileId}/content — failed`, {
+        error: err.message,
+        stack: err.stack,
+      });
+      res.status(500).json({ success: false, error: err.message });
+    }
+  });
+
   router.get("/files/:fileId", async (req, res) => {
     try {
       const { fileId } = req.params;
@@ -148,6 +171,55 @@ export function createDriveRouter({ driveSyncJob, driveService, scheduler }) {
         stack: err.stack,
       });
       res.status(500).json({ success: false, error: err.message });
+    }
+  });
+
+  /**
+   * GET /api/drive/:fileId
+   * Streams file binary (images & videos). Supports HTTP Range for video seeking.
+   * React usage:  <img src="/api/drive/{fileId}" />  |  <video src="/api/drive/{fileId}" controls />
+   */
+  router.get("/drive/:fileId", async (req, res) => {
+    const { fileId } = req.params;
+    logger.info(`GET /api/drive/${fileId} — streaming file`);
+    try {
+      const meta = await driveService.getFileMetadata(fileId);
+     // const mimeType = meta.mimeType || "application/octet-stream";
+     // const fileSize = meta.size ? parseInt(meta.size, 10) : 0;
+
+      const { mimeType, size } = meta;
+      const rangeHeader = req.headers.range;
+      if (rangeHeader && mimeType.startsWith("video/") && fileSize > 0) {
+        const [startStr, endStr] = rangeHeader.replace('bytes=', '').split('-');
+        const start = parseInt(startStr, 10);
+        const end = endStr ? parseInt(endStr, 10) : parseInt(size, 10) - 1;
+        const chunkSize = end - start + 1;
+        res.writeHead(206, {
+          "Content-Range": `bytes ${start}-${end}/${fileSize}`,
+          "Accept-Ranges": "bytes",
+          "Content-Length": chunkSize,
+          "Content-Type": mimeType,
+          "Cache-Control": "public, max-age=3600",
+        });
+
+        const stream = await driveService.getFileStream(fileId, {
+          rangeStart: start,
+          rangeEnd: end,
+        });
+        stream.pipe(res);
+      } else {
+        res.setHeader('Content-Type', mimeType);
+        res.setHeader('Content-Length', size);
+        res.setHeader('Cache-Control', 'public, max-age=3600');
+        const stream = await driveService.getFileStream(fileId);
+        stream.pipe(res);
+      }
+    } catch (err) {
+      logger.error(`GET /api/drive/${fileId} — failed`, {
+        error: err.message,
+        stack: err.stack,
+      });
+      res.status(500).json({ success: false, error: "Failed to fetch file from Drive" });
     }
   });
 

@@ -113,12 +113,14 @@ export function createMediaRouter({
   /**
    * POST /api/media/generate-images
    * Selects drive_media_assets with status quality-check-completed, mime image/jpeg, ranking >= threshold;
-   * groups by pet_id; for each source asset generates N variations via Vertex Gemini image model (Nano Banana);
-   * uploads under folder generated-images; inserts generated_images rows.
+   * groups by pet_id; downloads ALL source images for each pet and sends them in a SINGLE request
+   * per variation to Vertex Gemini image model; uploads under folder generated-images;
+   * inserts generated_images rows with source_assets_json and pet_media_collection_id;
+   * tracks pet_media_collection.image_generation_status (pending → queued → completed/failed).
    *
    * Body (optional):
    *   ranking_threshold   — min ranking (default from env IMAGE_GEN_RANKING_THRESHOLD or 85)
-   *   images_per_source   — variations per source file (default IMAGE_GEN_IMAGES_PER_SOURCE or 3, max 20)
+   *   images_per_source   — number of variation calls per batch (default IMAGE_GEN_IMAGES_PER_SOURCE or 3, max 20)
    *   max_source_assets   — cap on source rows this run (default IMAGE_GEN_MAX_SOURCE_ASSETS or 20)
    *   pet_id              — only this pet_id
    */

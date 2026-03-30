@@ -74,6 +74,13 @@ export class ImageQueueProcessJob {
         await this.#dbService.completeImageQueueRow(queueRow.id);
         entry.outcome = "completed";
         processed += 1;
+
+        try {
+          const cid = await this.#dbService.getCollectionIdForAsset(queueRow.drive_media_asset_id);
+          if (cid) await this.#dbService.resolveCollectionImageProcessStatus(cid);
+        } catch (e) {
+          this.#logger.error(`resolveCollectionImageProcessStatus failed`, { message: e.message });
+        }
       } catch (err) {
         this.#logger.error(`Image queue item failed id=${queueRow.id}`, {
           message: err.message,
@@ -87,6 +94,14 @@ export class ImageQueueProcessJob {
         } catch (e2) {
           this.#logger.error("Cleanup after failure also failed", { message: e2.message });
         }
+
+        try {
+          const cid = await this.#dbService.getCollectionIdForAsset(queueRow.drive_media_asset_id);
+          if (cid) await this.#dbService.resolveCollectionImageProcessStatus(cid);
+        } catch (e) {
+          this.#logger.error(`resolveCollectionImageProcessStatus failed`, { message: e.message });
+        }
+
         entry.outcome = "failed";
         entry.error = err.message;
       }

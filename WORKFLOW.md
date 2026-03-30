@@ -222,6 +222,7 @@ Browser/Postman receives response
 | GET | `/api/drive/sync/status` | Check cron job status |
 | GET | `/api/pet/collections` | All completed `pet_media_collection` with nested assets & generated media |
 | GET | `/api/pet/collections/:petId` | Single collection for a pet with nested details |
+| POST | `/api/media/generate-images` | Batch image generation: all eligible sources → single LLM request per variation; tracks `image_generation_status` |
 | POST | `/api/media/scan-incoming` | Scan `/incoming` subfolders → `drive_media_assets` |
 | GET | `/api/media/assets` | List media DB rows (optional `pet_id`, `folder_id`) |
 | POST | `/api/media/enqueue-pending` | Move `pending` → MySQL `image_process_queue` / `video_process_queue` + `*-queued` (order: file size ASC) |
@@ -231,6 +232,8 @@ Browser/Postman receives response
 | PATCH | `/api/media/assets/status` | Update one row’s workflow `status` |
 
 Each `drive_media_assets` row has a `status` (default `pending`). Image and video pipelines use different status strings; see `postman.md`.
+
+Each `pet_media_collection` row now tracks per-pipeline status: `video_process_status`, `image_process_status`, and `image_generation_status` (all default `pending`). `generated_images` and `generated_videos` link to `pet_media_collection` via `pet_media_collection_id` FK and include `source_assets_json` for tracing all source files used.
 
 ### Image queue + Vertex Gemini
 

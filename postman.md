@@ -29,6 +29,7 @@ All endpoints return JSON. Errors always follow the format:
 | POST | `/api/pet/intake` | ~~Deprecated~~ — alias for `/process` |
 | GET | `/api/pet/collections` | All completed pet media collections with nested assets & generated media |
 | GET | `/api/pet/collections/:petId` | Single pet media collection by pet ID with nested details |
+| POST | `/api/media/generate-images` | Batch image generation: all eligible JPEGs → single LLM request per variation → `generated_images` + collection status |
 
 ---
 
@@ -625,6 +626,9 @@ curl http://localhost:6000/api/pet/collections
       "id": 1,
       "pet_id": "6655-HG",
       "status": "media_processing_completed",
+      "video_process_status": "completed",
+      "image_process_status": "completed",
+      "image_generation_status": "completed",
       "notes": "Intake from folder \"F1 CAVAPOO 6655-HG\"",
       "created_at": "2026-03-25T10:00:00.000Z",
       "updated_at": "2026-03-25T12:30:00.000Z",
@@ -647,14 +651,16 @@ curl http://localhost:6000/api/pet/collections
       "generated_images": [
         {
           "id": 5,
-          "source_drive_media_asset_id": 10,
-          "source_file_id": "1XyZaBcDeFg",
           "generated_drive_file_id": "1GenAbCdEfG",
-          "generated_file_name": "6655-HG_src10_v1_1711360000000.jpg",
-          "drive_path": "generated-images/6655-HG_src10_v1_1711360000000.jpg",
+          "generated_file_name": "6655-HG_batch_v1_1711360000000.jpg",
+          "drive_path": "generated-images/6655-HG_batch_v1_1711360000000.jpg",
           "mime_type": "image/jpeg",
           "status": "completed",
           "variation_index": 1,
+          "source_assets_json": [
+            { "drive_media_asset_id": 10, "file_id": "1XyZ", "file_name": "front.jpg", "ranking": 92.5 }
+          ],
+          "pet_media_collection_id": 1,
           "created_at": "2026-03-25T12:00:00.000Z"
         }
       ],
@@ -670,6 +676,10 @@ curl http://localhost:6000/api/pet/collections
           "mime_type": "video/mp4",
           "file_size": 5242880,
           "status": "completed",
+          "source_assets_json": [
+            { "drive_media_asset_id": 11, "file_id": "1VidAbCdEfG", "file_name": "clip.mp4" }
+          ],
+          "pet_media_collection_id": 1,
           "created_at": "2026-03-25T11:30:00.000Z"
         }
       ]
@@ -678,6 +688,9 @@ curl http://localhost:6000/api/pet/collections
       "id": 2,
       "pet_id": "6957-HG",
       "status": "media_processing_completed",
+      "video_process_status": "pending",
+      "image_process_status": "pending",
+      "image_generation_status": "pending",
       "notes": null,
       "created_at": "2026-03-26T08:00:00.000Z",
       "updated_at": "2026-03-26T09:00:00.000Z",
@@ -708,6 +721,9 @@ curl http://localhost:6000/api/pet/collections/6655-HG
     "id": 1,
     "pet_id": "6655-HG",
     "status": "media_processing_completed",
+    "video_process_status": "completed",
+    "image_process_status": "completed",
+    "image_generation_status": "completed",
     "notes": "Intake from folder \"F1 CAVAPOO 6655-HG\"",
     "created_at": "2026-03-25T10:00:00.000Z",
     "updated_at": "2026-03-25T12:30:00.000Z",
@@ -730,14 +746,16 @@ curl http://localhost:6000/api/pet/collections/6655-HG
     "generated_images": [
       {
         "id": 5,
-        "source_drive_media_asset_id": 10,
-        "source_file_id": "1XyZaBcDeFg",
         "generated_drive_file_id": "1GenAbCdEfG",
-        "generated_file_name": "6655-HG_src10_v1_1711360000000.jpg",
-        "drive_path": "generated-images/6655-HG_src10_v1_1711360000000.jpg",
+        "generated_file_name": "6655-HG_batch_v1_1711360000000.jpg",
+        "drive_path": "generated-images/6655-HG_batch_v1_1711360000000.jpg",
         "mime_type": "image/jpeg",
         "status": "completed",
         "variation_index": 1,
+        "source_assets_json": [
+          { "drive_media_asset_id": 10, "file_id": "1XyZ", "file_name": "front.jpg", "ranking": 92.5 }
+        ],
+        "pet_media_collection_id": 1,
         "created_at": "2026-03-25T12:00:00.000Z"
       }
     ],
@@ -753,6 +771,10 @@ curl http://localhost:6000/api/pet/collections/6655-HG
         "mime_type": "video/mp4",
         "file_size": 5242880,
         "status": "completed",
+        "source_assets_json": [
+          { "drive_media_asset_id": 11, "file_id": "1VidAbCdEfG", "file_name": "clip.mp4" }
+        ],
+        "pet_media_collection_id": 1,
         "created_at": "2026-03-25T11:30:00.000Z"
       }
     ]
@@ -1054,6 +1076,91 @@ curl -X PATCH http://localhost:6000/api/media/assets/status \
 ```
 
 `status` must be one of the valid image/video workflow values listed above.
+
+---
+
+### POST /api/media/generate-images
+
+Selects `drive_media_assets` rows with `status = quality-check-completed`, `mime_type = image/jpeg`, `ranking` >= threshold, and empty `image_generate_status`; groups by `pet_id`; downloads **all** source images for each pet; sends them in a **single request** to the Vertex Gemini image model per variation; uploads results to the `generated-images` Drive folder; inserts `generated_images` rows with `source_assets_json` containing all source file details; and tracks `pet_media_collection.image_generation_status` (`pending` → `queued` → `completed` / `failed`).
+
+**Body (optional):**
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `ranking_threshold` | number | env `IMAGE_GEN_RANKING_THRESHOLD` or 85 | Minimum ranking |
+| `images_per_source` | number | env `IMAGE_GEN_IMAGES_PER_SOURCE` or 3 | Variations (LLM calls) per batch (max 20) |
+| `max_source_assets` | number | env `IMAGE_GEN_MAX_SOURCE_ASSETS` or 20 | Max source assets to include |
+| `pet_id` | string | — | Only this pet |
+
+```bash
+curl -X POST http://localhost:6000/api/media/generate-images \
+  -H "Content-Type: application/json" \
+  -d '{"pet_id": "6655-HG", "images_per_source": 3}'
+```
+
+**Response `200`:**
+
+```json
+{
+  "success": true,
+  "summary": {
+    "ranking_threshold": 85,
+    "variations_per_batch": 3,
+    "max_source_assets": 20,
+    "source_assets": 4,
+    "pets": 1,
+    "generated_files": 3,
+    "failed_variations": 0,
+    "drive_folder": "generated-images"
+  },
+  "by_pet": [
+    {
+      "pet_id": "6655-HG",
+      "source_count": 4,
+      "uploads": [
+        {
+          "variation_index": 1,
+          "generated_images_id": 10,
+          "drive_file_id": "1GenAbCd",
+          "drive_path": "generated-images/6655-HG_batch_v1_1711360000000.jpg",
+          "source_count": 4
+        }
+      ]
+    }
+  ]
+}
+```
+
+**`generated_images.source_assets_json` example (all source files for the batch):**
+
+```json
+[
+  { "drive_media_asset_id": 10, "file_id": "1abc", "file_name": "front.jpg", "ranking": 92.5 },
+  { "drive_media_asset_id": 11, "file_id": "2def", "file_name": "side.jpg", "ranking": 88.0 },
+  { "drive_media_asset_id": 12, "file_id": "3ghi", "file_name": "top.jpg", "ranking": 86.3 }
+]
+```
+
+**Collection status lifecycle (`pet_media_collection.image_generation_status`):**
+
+`pending` → `queued` (when LLM request is sent) → `completed` (all variations succeed) / `failed` (any variation fails)
+
+---
+
+## Database: `pet_media_collection` Status Columns
+
+| Column | Default | Lifecycle |
+|---|---|---|
+| `video_process_status` | `pending` | `pending` → `queued` (video enters queue) → `completed` / `failed` (all videos terminal) |
+| `image_process_status` | `pending` | `pending` → `queued` (image enters quality check queue) → `completed` / `failed` (all images terminal) |
+| `image_generation_status` | `pending` | `pending` → `queued` (LLM request sent) → `completed` / `failed` |
+
+## Database: `generated_images` / `generated_videos` — New Columns
+
+| Column | Type | Description |
+|---|---|---|
+| `pet_media_collection_id` | INT NULL | FK → `pet_media_collection.id` (replaces per-asset FK) |
+| `source_assets_json` | JSON NULL | Array of all source files used for this generation |
 
 ---
 
