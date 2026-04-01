@@ -93,6 +93,52 @@ export class GeminiImageGenService {
 
     return extractFirstImageFromResponse(response);
   }
+
+  /**
+   * Send multiple reference images in a single request to the model.
+   * @param {{ buffer: Buffer, mimeType: string }[]} images
+   * @param {{ variationIndex: number, totalVariations: number }} meta
+   * @returns {{ buffer: Buffer, mimeType: string } | null}
+   */
+  async generateFromMultipleImages(images, { variationIndex, totalVariations }) {
+    await this.#ensureClient();
+    const model = this.#config.vertex.imageGenModel;
+
+    const imageParts = images.map((img) => ({
+      inlineData: {
+        mimeType: img.mimeType || "image/jpeg",
+        data: Buffer.from(img.buffer).toString("base64"),
+      },
+    }));
+
+    const variationNote =
+      `\n\nExecution note: You are receiving ${images.length} reference image(s) of the same puppy. ` +
+      `Use ALL of them as references to understand the subject's appearance from multiple angles. ` +
+      `Produce exactly one output image for this turn. ` +
+      `This is variation ${variationIndex} of ${totalVariations}. ` +
+      `Make this variation meaningfully different in composition or background while following all rules above.`;
+
+    const contents = [
+      {
+        role: "user",
+        parts: [...imageParts, { text: this.#promptText + variationNote }],
+      },
+    ];
+
+    this.#logger.info(
+      `Vertex generateContent (multi-image): ${images.length} source(s), variation ${variationIndex}/${totalVariations}`
+    );
+
+    const response = await this.#client.models.generateContent({
+      model,
+      contents,
+      config: {
+        responseModalities: [Modality.TEXT, Modality.IMAGE],
+      },
+    });
+
+    return extractFirstImageFromResponse(response);
+  }
 }
 
 /** @param {object} response — generateContent response from @google/genai */
