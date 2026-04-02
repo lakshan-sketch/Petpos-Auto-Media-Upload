@@ -229,7 +229,7 @@ export class PetIntakeJob {
         ranking: null,
         pet_media_collection_id: collectionId,
       };
-
+      console.log('=====record=========', record);
       try {
         await this.#dbService.upsertMediaAsset(record);
         summary.upserted += 1;
