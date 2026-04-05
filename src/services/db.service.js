@@ -697,6 +697,53 @@ export class DbService {
     return this.getPetMediaCollection(id);
   }
 
+  /** Whitelisted columns for PATCH body (avoids arbitrary SQL). */
+  static #PMC_PATCHABLE = new Set([
+    "status",
+    "notes",
+    "video_process_status",
+    "image_process_status",
+    "image_generation_status",
+    "image_upload_status",
+    "video_upload_status",
+  ]);
+
+  /**
+   * Partial update of pet_media_collection. Only keys in the whitelist are applied.
+   * @param {number} id — DB primary key
+   * @param {Record<string, unknown>} payload — from request body (e.g. image_upload_status, video_upload_status)
+   * @returns {Promise<{ row?: object, error?: string }>}
+   */
+  async updatePetMediaCollectionFields(id, payload) {
+    const numId = Number(id);
+    if (!Number.isFinite(numId) || numId <= 0) {
+      return { error: "Invalid collection id" };
+    }
+
+    const existing = await this.getPetMediaCollection(numId);
+    if (!existing) {
+      return { error: "Collection not found" };
+    }
+
+    const entries = Object.entries(payload ?? {}).filter(
+      ([k, v]) => DbService.#PMC_PATCHABLE.has(k) && v !== undefined
+    );
+    if (entries.length === 0) {
+      return { error: "No valid fields to update. Allowed: " + [...DbService.#PMC_PATCHABLE].join(", ") };
+    }
+
+    const columns = entries.map(([k]) => k);
+    const sets = columns.map((c) => `\`${c}\` = ?`).join(", ");
+    const values = entries.map(([, v]) => v);
+    values.push(numId);
+
+    await this.#pool.query(
+      `UPDATE pet_media_collection SET ${sets}, updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
+      values
+    );
+    return { row: await this.getPetMediaCollection(numId) };
+  }
+
   /**
    * Look up the pet_media_collection_id for a given drive_media_assets row.
    */

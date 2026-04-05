@@ -96,6 +96,7 @@ export function createServer({
           logger.info("  POST /api/pet/intake          (deprecated → use /process)");
           logger.info("  GET  /api/pet/collections");
           logger.info("  GET  /api/pet/collections/:petId");
+          logger.info("  PATCH /api/pet/media-collection/:id");
           logger.info("  POST /api/media/scan-incoming");
           logger.info("  GET  /api/media/assets");
           logger.info("  POST /api/media/enqueue-pending");

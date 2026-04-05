@@ -120,6 +120,32 @@ export function createPetRouter({ petIntakeJob, petposService, cognitoService, d
   });
 
   /**
+   * PATCH /api/pet/media-collection/:id
+   * Partial update of pet_media_collection by numeric DB id.
+   * Body may include any of: status, notes, video_process_status, image_process_status,
+   * image_generation_status, image_upload_status, video_upload_status.
+   */
+  router.put("/collections/:id", async (req, res) => {
+    const { id } = req.params;
+    logger.info(`PUT /api/pet/collections/${id}`, { body: req.body });
+    try {
+      const result = await dbService.updatePetMediaCollectionFields(id, req.body ?? {});
+      if (result.error) {
+        const code = result.error === "Collection not found" ? 404 : 400;
+        res.status(code).json({ success: false, error: result.error });
+        return;
+      }
+      res.json({ success: true, collection: result.row });
+    } catch (err) {
+      logger.error(`PATCH /api/pet/media-collection/${id} — failed`, {
+        error: err.message,
+        stack: err.stack,
+      });
+      res.status(500).json({ success: false, error: err.message });
+    }
+  });
+
+  /**
    * GET /api/pet/collections/:petId
    * Single (most recent) pet_media_collection for a given pet_id,
    * with nested drive_media_assets, generated_images, generated_videos.

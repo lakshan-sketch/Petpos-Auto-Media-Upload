@@ -239,7 +239,13 @@ export async function runMigrations(pool) {
   }
 
   // ── pet_media_collection: per-pipeline status columns ─────────────────────
-  for (const col of ["video_process_status", "image_process_status", "image_generation_status"]) {
+  for (const col of [
+    "video_process_status",
+    "image_process_status",
+    "image_generation_status",
+    "image_upload_status",
+    "video_upload_status",
+  ]) {
     const [chk] = await pool.query(
       `SELECT COUNT(*) AS c FROM INFORMATION_SCHEMA.COLUMNS
        WHERE TABLE_SCHEMA = DATABASE()
