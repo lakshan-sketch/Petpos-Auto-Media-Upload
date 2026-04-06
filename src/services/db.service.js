@@ -862,9 +862,7 @@ export class DbService {
    */
   async getCompletedCollectionsWithDetails() {
     const [collections] = await this.#pool.query(
-      `SELECT * FROM pet_media_collection
-       WHERE video_process_status = 'completed' 
-       AND image_generation_status = 'completed'
+      `SELECT * FROM pet_media_collection  
        ORDER BY created_at DESC`
     );
 

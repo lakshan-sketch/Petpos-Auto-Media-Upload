@@ -1,5 +1,374 @@
+Role: Software engineer
+
+context: I need to implement image prepossessing queue, this queue need to run first come first service method, there relation ship between  each record need to save gemini response(gemini use for preprocessing) but need to efficient way. there number of images 
+         
+             
+       
+
+pet_1 related to images       
+
+===========================================================================================================================================================================================================================================
+
+
+
+Role: Senior Software Engineer
+Context:I am designing a system that will be hosted on Google Cloud Run. Currently, the system is not yet connected to a database.
+The system will:
+   i) Scan folders shared via Google Drive
+  ii) Each folder contains images and/or videos (no limit on count)
+ iii) Extract and store the following metadata in a database:
+Pet ID
+Status
+Original image paths
+Original video paths
+CreatedAt
+UpdatedAt
+After storing this data, an image preprocessing pipeline will run:
+Each original image will be processed using Gemini Flash
+Each processed image will generate:
+A response (e.g., quality analysis)
+A rating score (to be stored in the database)
+Example:
+originalImage1 → processed → store response + rating
+originalImage2 → processed → store response + rating
+Next:
+Select the best 5 images (based on rating or other criteria)
+Use these selected images to generate new (recreated) images
+Store:
+Generated image URLs/paths
+Related metadata
+Finally:
+All generated images must be accessible via URLs for use in a separate system
+❓ Requirements
+Suggest a suitable database type for this system
+Provide an example database schema/design
+Ensure the design supports:
+Scalability (large number of images/videos)
+Efficient querying (e.g., top-rated images)
+Easy integration with preprocessing pipelines
+🧠 Recommended Database Choice
+For your use case:
+
+
+========================================================================================================================================================================================================================================
+context: I need to run this system as service, suppose to deploy on cloud run DB as posgress, when petpos need to connect, it should be connect through the api.below i'll mention new requirement.
+New requirement
+1) need to integrate postgress to system. initially create a table name drive_media_assets
+   suggested columns(id, folder_name, folder_id, pet_id gemini_response, ranking, created_at, updated_at, file_id, media_type, drive_path...etc basically all information  
+2) need a new api function need to consider /incoming folder content, need to consider each and every folder
+3) go into folder and get all media files(images and videos)
+3) need save in drive_media_assets.  
+
+
+
+=========================================================================================================================================================================================================================================
+
+
+context: "http://localhost:6000/api/pet/process" this api function need to update according new requirements,
+
+New requirements:  when after matching pet_id in petpos folder save in /incoming folder, after save in incoming folder, go into folder and get the all images and videos, need to save all data in drive_media_assets table, gemini_response and ranking keep it have null  
+
+
+
+===========================================================================================================================================================================================================================================
+
+
+context: now all good, add new column to display the status of the record because from petpos system I have to display progress of record, it mean via puppy id, when I click on the puppy id it should display progress of each media file. I planned to group by pet id and check all record then I can give each record status.
+        for now I see few steps each record in images, 
+1) pending -> this is initial state, not insert to preprocessing queue.
+2) quality-check-queued -> when insert to quality check queue 
+3) quality-check-completed -> when complete quality checking
+4) quality-check-failed -> when quality check failed
+5) generate-new-image-queued -> generate-new-images in progress
+6) generate-new-image-failed -> generate new images failed
+7) generate-new-image-completed -> generate new images complete
+
+video file steps 
+
+1) pending -> this is initial state, not insert to preprocessing queue.
+2) preprocessing-queued -> when insert to quality check queue 
+3) preprocessing-completed -> when complete quality checking
+4) preprocessing-failed -> when quality check failed
+
+
+Requirement:  1) need to create separate 2 queues. I) image_quality check queue ii) video_preprocessing_queue
+              2) Need to add new column to check status of each record
+              3) create new api function read the "drive_media_assets" table and "pending" status record need to insert relevant queue according to file type.
+               
+
+ 
+
+
+=================================================================================================================================================================================================================================
+
+
 Role: Senior Software Engineer
 
-Context: i need to develop nodejs application. as a first phase i need to access google drive folder and get files from  that, i already created folder and added data. also created gcp account access json file.from the access key need to access folder and future need access gemini flash 2.5 model. for check images quality in particular folder.
+Context:
+The system is currently functioning correctly. I need to enhance it to track and display the processing status of media records received from the Petpos system.
 
-Goal: follow the SOLID principles, need to follow the maintainability     
+(Petpos System requirement not for this but here implementation should support for this)
+Each record is associated with a Puppy ID. When a user clicks on a Puppy ID, the system should display the processing progress of all associated media files (images and videos).
+
+I plan to group records by Pet ID and evaluate all related records to determine and display their individual statuses.
+
+Image Processing Workflow Statuses:
+pending → Initial state; not yet inserted into the preprocessing queue
+quality-check-queued → Added to the image quality check queue
+quality-check-completed → Quality check completed successfully
+quality-check-failed → Quality check failed
+generate-new-image-queued → New image generation in progress
+generate-new-image-failed → Image generation failed
+generate-new-image-completed → Image generation completed successfully
+Video Processing Workflow Statuses:
+pending → Initial state; not yet inserted into the preprocessing queue
+preprocessing-queued → Added to the video preprocessing queue
+preprocessing-completed → Preprocessing completed successfully
+preprocessing-failed → Preprocessing failed
+
+Requirements:
+
+Queue Design:
+            Create two separate queues:
+            image_quality_check_queue
+           _preprocessing_queue
+Database Update:
+Add a new column (e.g., status) to track the processing state of each record in the drive_media_assets table.
+API Development:
+Implement a new API function that:
+Reads records from the drive_media_assets table
+Filters records with status = "pending"
+Pushes them into the appropriate queue based on file type when queue run first insert one should start first. first come first service (image or video)
+Expected Outcome:
+Ability to track and display per-file processing status
+Visibility of progress when selecting a Puppy ID
+Proper queue-based processing for scalability and separation of concerns
+
+
+
+
+=====================================================================================================================================================================================================================================
+
+
+Need to integrate vertex gemini-2.5-flash to system. so here "image_process_queue", need to get records first come first out, initially row status set as "pending" when request send to gemini model can be update status as "processing"
+after success response status can be update as "completed",  success response should save in drive_media_assets.gemini_response       
+
+
+
+                   
+
+=========================================================================================================================================================================================================================================
+
+
+
+
+{
+"tier": "A",
+ "issues": [
+   {"score": 6, 
+    "parameter": "background_clarity", 
+    "suggestion": "Utilize a simpler, cleaner background, such as a solid color, blurred environment, or a subtle texture, to keep the focus entirely on the puppy.", "observation": "The background contains a partially visible sign with                                  text and a patterned pillow, which, while not extremely cluttered, can be distracting and less professional for an e-commerce product shot."
+   }
+], 
+"scores": {
+    "noise": 9, 
+    "exposure": 9, 
+    "sharpness": 9, 
+    "resolution": 9, 
+    "color_accuracy": 9, 
+    "framing_and_crop": 8, 
+    "background_clarity": 6, 
+    "subject_prominence": 8, 
+    "product_cleanliness": 10, 
+    "shadow_and_reflection": 9, 
+    "overlays_and_watermarks": 10, 
+    "perspective_and_distortion": 9
+  }, 
+"strengths": [
+"The puppy is perfectly sharp and in clear focus, capturing its expressive features beautifully.", "The image exhibits excellent exposure and natural color accuracy, with no visible noise or artifacts.", "The puppy is clean, well-groomed, and prominently displayed, making it highly appealing."
+], 
+"tier_label": "Ready to upload", 
+"auto_rejected": false, "overall_comment": "This image is of high quality, showcasing an adorable puppy with excellent technical execution, including sharpness, exposure, and color. The main subject is clear and appealing, making it suitable for e-commerce use. A minor improvement to the background could enhance its overall professional presentation even further.", "auto_rejection_reason": null, "weighted_overall_score": 89.2}
+
+
+
+
+
+'{"tier": "B", "issues": [{"score": 7, "parameter": "background_clarity", "suggestion": "For e-commerce, consider using a simpler, more neutral background to ensure the product (puppy) is the undeniable focal point.", "observation": "The background includes a patterned quilt and a pillow with text, which can be somewhat distracting and compete with the main subject for attention."}, {"score": 7, "parameter": "resolution", "suggestion": "Capture images at a higher native resolution (e.g., 2000px or more on the longest side) to allow for a better customer experience with zoom.", "observation": "While adequate for general web display, the image resolution could be higher to support robust zoom functionality on an e-commerce platform."}, {"score": 8, "parameter": "subject_prominence", "suggestion": "Crop the image slightly tighter around the puppy or position the subject closer to fill more of the frame, enhancing its visual impact as the primary product.", "observation": "The puppy is clearly visible but does not fill the recommended 80-90% of the frame, leaving significant unused space around the subject."}], "scores": {"noise": 9, "exposure": 9, "sharpness": 9, "resolution": 7, "color_accuracy": 9, "framing_and_crop": 9, "background_clarity": 7, "subject_prominence": 8, "product_cleanliness": 10, "shadow_and_reflection": 9, "overlays_and_watermarks": 10, "perspective_and_distortion": 9}, "strengths": ["The puppy is sharply in focus with clear details on its fur and face.", "The lighting is soft and even, highlighting the subject without harsh shadows and providing good exposure.", "Colors appear natural and well-balanced, contributing to the appealing aesthetic of the image."], "tier_label": "Minor edits needed", "auto_rejected": false, "overall_comment": "This image is generally well-executed, showcasing an adorable puppy with excellent sharpness, exposure, and color accuracy. While the current resolution and background busy-ness are minor points for improvement, they do not detract significantly from the overall quality. With slight adjustments to background and framing, this image would be perfectly suited for an e-commerce product listing.", "auto_rejection_reason": null, "weighted_overall_score": 84.5}'
+
+
+
+========================================================================================================================================================================================================================================
+
+
+
+context:  POST    /api/media/process-video-queue  api call will mute the video and upload video into new folder call "Videos-muted", but generated videos data not saving anywhere
+
+Requirement: 
+1) create new table "generated_videos" 
+2) Database Persistence
+    Store all generated image records in the generated_videos table.(
+    Ensure each record includes relevant metadata (e.g., pet_id, source video reference, generated file path, status,generated_file_name, timestamps). 
+
+ 
+
+Context:
+The POST /api/media/process-video-queue API is responsible for muting videos and uploading the processed files to a new folder named "Videos-muted". However, the generated video data is currently not being stored or persisted.
+
+Requirements:
+
+Create a New Table: Create a database table named "generated_videos" to store information about all processed (muted) videos.
+
+Database Persistence: Ensure that all generated video records are saved in the generated_videos table.
+
+Each record must include the following metadata:
+
+pet_id
+Source video reference (e.g., original file ID or path)
+Generated file path (location in "Videos-muted" folder)
+Generated file name
+Processing status (e.g., pending, completed, failed)
+Timestamps (e.g., created_at, updated_at)
+
+
+
+**creative fabrica
+====================================================================================================================================================================================================================
+
+context: I have already created separate api for separate task, all are tested using postman request. now I need to automate this full process here I will mention each task in order and mention separate api
+
+1) Post http://localhost:6000/api/pet/process - scan the root folder and read the file name, then extract the pet id using name, then connect with the petpos and check pet id available or not if available relevant folder will move to incoming folder save data in "drive_media_assets" table, if pet id not available In petpos it will goes  to pet-not-found folder.
+
+2) post http://localhost:6000/api/media/enqueue-pending - this will check status ="pending" records in "drive_media_assets" table  insert two separate table according to file type "image-process-queue" and "video-process-queue"
+
+3) post http://localhost:6000/api/media/process-video-queue - this will check the "video-process-queue" and call ffmpeg and mute video upload separate folder and save record in "generated_videos" table.
+
+4) post http://localhost:6000/api/media/process-image-queue - this will check the "image-process-queue" and images call gemini-2.5- flash analyze image response will save "drive_media_assets" table.  
+
+5) post http://localhost:6000/api/media/generate-images - this will check status ="quality-check-completed", ranking = up to 85(configure value), mime_type= images records send gemini-model and create new images, created image will save 
+  new folder "generated-images" folder and save records in "generated_images" table.    
+
+
+User will upload folder any time to we not going to manually run this each and every step, so need to automate this flow. 
+
+above api are the relevant api for automate process.
+
+Requirement: 1) First need to scan shared folder every 30min, better implement cron job -1st api   
+             2) At initially when save record in "drive_media_assets" from 1st api need to insert records to relevant queue (image and video). 2nd api
+             3) Need to implement more efficient way run image and video process queue. this should run automatically, relevant apis are 3rd and 4th api
+             4) Then need to wait until complete queue items of one puppy images, it mean there multiple records in "drive_media_assets" related to one pet_id.
+             5) Then select the most quality images and send gemini ai model to generate images. related api is 5, 
+      
+
+             7) This fully process should be automate you can use above apis for implementation.
+
+
+
+                     
+==========================================================================================================================================================================================================================================================================================================================================================================================
+
+Automation Workflow Prompt
+
+Context: I have already created separate APIs for individual tasks, and all of them have been tested using Postman. Now, I need to automate the entire workflow. Below are the tasks in execution order, along with their respective APIs.
+
+Existing APIs and Flow
+1.) Scan and Register Media Files - POST http://localhost:6000/api/pet/process
+    -Scans the root folder and reads file names.
+    -Extracts the pet_id from the file name.
+    -Validates the pet_id against PetPos.
+      If valid: Moves the folder to the incoming folder.
+                Saves metadata in the drive_media_assets table.
+      If invalid: Moves the folder to the pet-not-found folder.
+
+2.) Enqueue Pending Media - POST http://localhost:6000/api/media/enqueue-pending
+    -Fetches records with status = "pending" from drive_media_assets.
+    -Inserts records into:
+         image-process-queue (for images)
+         video-process-queue (for videos)
+
+3.) Process Video Queue - POST http://localhost:6000/api/media/process-video-queue
+    -Processes records from video-process-queue.
+    -Uses FFmpeg to mute videos.
+    -Uploads processed videos to a separate folder.
+    -Stores results in the generated_videos table.
+
+4.) Process Image Queue - POST http://localhost:6000/api/media/process-image-queue
+    -Processes records from image-process-queue.
+    -Sends images to the Gemini 2.5 Flash model for analysis.
+    -Saves analysis results back into the drive_media_assets table.
+
+5.) Generate Enhanced Images - POST http://localhost:6000/api/media/generate-images
+    -Fetches records where:
+        status = "quality-check-completed"
+        ranking <= 85 (configurable threshold)
+        mime_type = image
+    -Sends selected images to the Gemini model for generation.
+    -Saves generated images to the generated-images folder.
+    -Stores metadata in the generated_images table.
+
+Problem Statement
+
+Users may upload folders at any time. Therefore, the entire process must run automatically without manual API triggering for each step.
+
+Requirements
+  1.) Automated Folder Scanning
+      -Scan the shared/root folder every 20 seconds.
+      -Recommended approach: use a cron job or scheduler.
+  2.) Immediate Queue Insertion
+      -When records are inserted into drive_media_assets (Step 1), automatically enqueue them into the appropriate queues (Step 2).
+  3.) Automated Queue Processing
+      -Continuously and efficiently process:
+         video-process-queue (API 3)
+         image-process-queue (API 4)
+      -No manual triggering should be required.
+  4.) Pet-Level Completion Handling
+      -Ensure all media records related to a single pet_id are fully processed before moving to the next step.
+  5.) Quality-Based Image Selection & Generation
+      -After all images for a pet_id are processed:
+         Select the highest-quality images based on ranking.
+         Send them to the Gemini model for image generation (Step 5).
+
+  6.) End-to-End Automation
+      -The entire pipeline must run automatically using the above APIs.
+      -Ensure proper orchestration, error handling, and retry mechanisms.
+Goal
+
+Design and implement a fully automated, scalable media processing pipeline that:
+
+Detects new uploads
+Processes images and videos
+Performs AI-based quality analysis
+Generates enhanced images
+Tracks statuses reliably across all stages
+
+
+=========================================================================================================================================================================================================================================
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+     
+
+
+                                                                       
